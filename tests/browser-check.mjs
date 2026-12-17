@@ -41,6 +41,8 @@ async function run(name, browserType, ctxOpts, { sw = true } = {}) {
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors }); // CORS preflight (WebKit sends it)
     seenKeys.push(req.headers().authorization);
     if (req.url().endsWith('/models')) return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}', headers: cors });
+    if (req.url().endsWith('/responses') && /YouTube video/.test(req.postData() || '')) return route.fulfill({ status: 200, contentType: 'application/json', headers: cors,
+      body: JSON.stringify({ output: [{ type: 'web_search_call' }, { type: 'message', content: [{ type: 'output_text', text: 'Here it is.', annotations: [{ type: 'url_citation', url: 'https://www.youtube.com/watch?v=gGdGFtwCNBE', title: 'The Killers - Mr. Brightside - YouTube' }] }] }], usage: { input_tokens: 500, output_tokens: 50 } }) });
     if (req.url().endsWith('/responses')) return route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse, headers: cors });
     return route.fulfill({ status: 404, body: '{}', headers: cors });
   });
@@ -61,6 +63,9 @@ async function run(name, browserType, ctxOpts, { sw = true } = {}) {
   await ask('set a timer for 5 seconds'); r.timerSet = await feedHas(/Timer set: 5 seconds/);
   r.timerFired = await feedHas(/Time's up|That's your 5 second timer|5 second timer has finished/, 12000);
   await ask('remind me to call mum at 6'); r.reminder = await feedHas(/remind you/) && await page.isVisible('a.cal');
+  await ask('play mr brightside');
+  r.music = await page.waitForFunction(() => document.querySelector('a.play')?.href === 'https://www.youtube.com/watch?v=gGdGFtwCNBE', null, { timeout: 8000 }).then(() => true, () => false)
+    && /Play The Killers - Mr\. Brightside/.test(await page.textContent('a.play'));
   await page.click('#open-settings'); r.settings = await page.isVisible('#settings:not([hidden])') && (await page.textContent('#s-rem')).includes('call mum');
   const txt = (name, body) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(body) });
   await page.setInputFiles('#s-files', [txt('persona.txt', '# comment\nYou are JARVIS, test persona.'), txt('memory.txt', '- Ben likes tea\n- password: hunter2'),
@@ -76,7 +81,7 @@ async function run(name, browserType, ctxOpts, { sw = true } = {}) {
   r.offlineCache = !sw ? 0 : await page.evaluate(async () => { await navigator.serviceWorker?.ready; const keys = await caches.keys(); const c = keys[0] && await caches.open(keys[0]); return c ? (await c.keys()).length : 0; }).catch(() => 0);
   await page.screenshot({ path: `/tmp/jarvis-lite-${name}.png`, caret: 'initial' }); // the default injects a <style>, which our CSP rightly refuses
   await browser.close();
-  const ok = r.setupShown && r.keyNotPlain && r.calc && r.ai && r.keySentOnlyToOpenAI && r.timerSet && r.timerFired && r.reminder && r.settings && r.laptopFiles && r.locked && r.wrongPin && r.unlocked && (!sw || r.offlineCache >= 10) && !problems.length;
+  const ok = r.setupShown && r.keyNotPlain && r.calc && r.ai && r.keySentOnlyToOpenAI && r.timerSet && r.timerFired && r.reminder && r.settings && r.laptopFiles && r.music && r.locked && r.wrongPin && r.unlocked && (!sw || r.offlineCache >= 10) && !problems.length;
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${JSON.stringify(r)}${problems.length ? ' problems=' + JSON.stringify(problems) : ''}`);
   return ok;
 }

@@ -10,8 +10,9 @@ import { parseCalc } from './calc.js';
 import { buildIcs } from './ics.js';
 import { LiveVoice } from './voice.js';
 import { sortFiles, memoryFile } from './laptop.js';
+import { findVideo, youtubeSearchUrl } from './music.js';
 
-export const VERSION = '0.2.0';
+export const VERSION = '0.3.0';
 const $ = (s) => document.querySelector(s);
 const store = new Store(), vault = new Vault();
 const usd = (n) => '$' + (n || 0).toFixed(n >= 10 ? 2 : n >= 0.01 ? 2 : 3);
@@ -177,8 +178,24 @@ function local(c) {
       store.setSettings(patch); refresh();
       return say(c.value ? `${c.per === 'daily' ? 'Daily' : 'Monthly'} limit set to ${usd(c.value)}.` : 'Spending limits removed.');
     }
+    case 'play': { playMusic(c.query); return; }
     default: return askAI(c.raw || '');
   }
+}
+
+/** Show a Play button at once (YouTube results), then point it at the exact video when web search finds it. */
+async function playMusic(query, { quiet = false } = {}) {
+  const el = jarvis(`Here's ${query} on YouTube. Tap Play.`, `<a class="cal play" href="${esc(youtubeSearchUrl(query))}" target="_blank" rel="noopener noreferrer">▶ Play ${esc(query)}</a><div class="fine">Finding the exact video…</div>`);
+  if (!quiet) speak('Tap play.');
+  const a = el.querySelector('a.play'), note = el.querySelector('.fine');
+  if (!vault.unlocked || !navigator.onLine || store.cap().level === 'over') { note.textContent = 'Opens YouTube search results.'; return; }
+  const s = store.settings;
+  try {
+    const { video, usage } = await findVideo({ key: vault.key, model: s.model, query });
+    store.addSpend(reasoningCost(s.model, usage) || 0); refresh();
+    if (video) { a.href = video.url; a.textContent = `▶ Play ${video.title || query}`; note.textContent = 'Opens in the YouTube app.'; }
+    else note.textContent = 'Couldn’t pin down the video: this opens YouTube search results.';
+  } catch { note.textContent = 'Opens YouTube search results.'; }
 }
 
 // ------------------------------------------------------------------ reminders (fire while JARVIS is open)
@@ -236,6 +253,7 @@ const voice = new LiveVoice({
       const { saved, link } = addReminder(r); jarvis(`Reminder set: ${saved.text}, ${whenLabel(saved.due)}.`, link); refresh();
       return `Reminder set for ${whenLabel(saved.due)}.`;
     }
+    if (name === 'play_music') { const q = String(a.query || '').trim().slice(0, 120); if (!q) return 'What should I play?'; playMusic(q, { quiet: true }); return `A Play button for ${q} is on screen. Tell Ben to tap it.`; }
     if (name === 'calculate') { const c = parseCalc(String(a.expression || '').toLowerCase()); return c ? c.text : 'I could not work that out exactly.'; }
     if (name === 'remember') { try { const r = store.remember(a.note); add('sys', `Noted: ${esc(r.note)}`); return 'Saved.'; } catch (e) { return e.message; } }
     if (name === 'forget') { const g = store.forget(a.about); return g.length ? `Removed ${g.length} note(s).` : 'Nothing matched.'; }

@@ -25,6 +25,9 @@ Updates arrive by themselves: when a new version is published, JARVIS says so; c
   Memory notes are merged; other files become background JARVIS knows about you. *Save memory.txt for the laptop*
   gives back a file with the phone's notes to put in `Documents\Jarvis`. Files with key, password or token in their
   name, or holding a key, password or account number, are skipped.
+- **Music**: "play Mr Brightside" or "put on some jazz" (typed or in live voice) shows a Play button that opens the
+  exact video in the YouTube app (found with a quick web search, about a cent). iPhone web apps can't start playback
+  in another app by themselves, so it's one tap. Offline or at the spend limit, the button opens YouTube's results.
 - **Spending limits** (daily and monthly, estimates): AI answers pause at 100%; local commands keep working.
 
 ## Privacy and security

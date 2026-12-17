@@ -194,6 +194,8 @@ export const VOICE_TOOLS = [
     parameters: { type: 'object', properties: { text: { type: 'string' }, time: { type: 'string', description: '24-hour HH:MM local' }, date: { type: 'string', description: 'YYYY-MM-DD or "tomorrow"' }, in_minutes: { type: 'number' }, minutes_before: { type: 'number' } }, required: ['text'] } },
   { type: 'function', name: 'calculate', description: 'Exact arithmetic or unit conversion, e.g. "15% of 240", "5 miles in km".',
     parameters: { type: 'object', properties: { expression: { type: 'string' } }, required: ['expression'] } },
+  { type: 'function', name: 'play_music', description: 'Play a song, artist or kind of music for Ben: finds it on YouTube and shows a Play button he taps (an iPhone web app cannot start playback by itself). Tell him to tap Play.',
+    parameters: { type: 'object', properties: { query: { type: 'string', description: 'e.g. "Mr Brightside by The Killers"' } }, required: ['query'] } },
   { type: 'function', name: 'remember', description: 'Save one short note about Ben.', parameters: { type: 'object', properties: { note: { type: 'string' } }, required: ['note'] } },
   { type: 'function', name: 'forget', description: 'Remove notes about something.', parameters: { type: 'object', properties: { about: { type: 'string' } }, required: ['about'] } },
 ];
