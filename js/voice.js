@@ -11,7 +11,7 @@ export class LiveVoice {
     try {
       const pc = new RTCPeerConnection(); this.pc = pc;
       this.audio = new Audio(); this.audio.autoplay = true; this.audio.setAttribute('playsinline', '');
-      pc.ontrack = (e) => { this.audio.srcObject = e.streams[0]; this.audio.play().catch(() => {}); };
+      pc.ontrack = (e) => { this.remote = e.streams[0]; this.audio.srcObject = e.streams[0]; this.audio.play().catch(() => {}); };
       this.mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } })
         .catch((e) => { throw new Error(e.name === 'NotAllowedError' ? 'Microphone permission denied. Allow it in Settings › Safari (or the app) › Microphone.' : 'No microphone available.'); });
       this.mic.getAudioTracks().forEach((t) => pc.addTrack(t, this.mic));
@@ -33,6 +33,7 @@ export class LiveVoice {
     try { this.dc?.close(); } catch { /* */ } try { this.pc?.close(); } catch { /* */ }
     this.mic?.getTracks().forEach((t) => t.stop()); this.mic = null;
     if (this.audio) { this.audio.srcObject = null; this.audio = null; }
+    this.remote = null;
   }
   /** Stop JARVIS talking. */
   interrupt() { if (!this.connected) return; if (this.active) this._send({ type: 'response.cancel' }); this._send({ type: 'output_audio_buffer.clear' }); }
