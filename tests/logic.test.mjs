@@ -125,3 +125,25 @@ test('laptop files: sorted into persona, voice, memory and background; secrets n
   assert.match(prompt, /BACKGROUND FROM BEN'S FILES[\s\S]*updated/);
   assert.match(sessionConfig({ voice_model: 'v', voice_name: 'cedar', memory_mode: 'auto' }, { refs: s.refsText() }).instructions, /updated/);
 });
+
+test('music: "play <song>" parsing, YouTube links only from citations', async () => {
+  const { parsePlay, youtubeId, youtubeSearchUrl, pickVideo, findVideo } = await import('../js/music.js');
+  assert.deepEqual(parse('Hey Jarvis, play Mr Brightside by The Killers'), { type: 'play', query: 'mr brightside by the killers' });
+  assert.deepEqual(parse('put on some jazz please'), { type: 'play', query: 'jazz' });
+  assert.deepEqual(parse('play the song called yellow on youtube'), { type: 'play', query: 'yellow' });
+  assert.equal(parsePlay('play'), null); assert.equal(parsePlay('play some music'), null);
+  assert.equal(youtubeSearchUrl('mr brightside'), 'https://www.youtube.com/results?search_query=mr%20brightside');
+  assert.equal(youtubeId('https://www.youtube.com/watch?v=gGdGFtwCNBE&t=3'), 'gGdGFtwCNBE');
+  assert.equal(youtubeId('https://youtu.be/gGdGFtwCNBE'), 'gGdGFtwCNBE');
+  assert.equal(youtubeId('https://evil.example/watch?v=gGdGFtwCNBE'), null);
+  assert.equal(youtubeId('https://www.youtube.com/watch?v=short'), null);
+  const cited = (url, text = '') => ({ output: [{ type: 'message', content: [{ type: 'output_text', text, annotations: url ? [{ type: 'url_citation', url, title: 'Song - YouTube' }] : [] }] }] });
+  assert.deepEqual(pickVideo(cited('https://m.youtube.com/watch?v=gGdGFtwCNBE')), { url: 'https://www.youtube.com/watch?v=gGdGFtwCNBE', title: 'Song' });
+  assert.equal(pickVideo(cited(null, 'https://www.youtube.com/watch?v=gGdGFtwCNBE')), null); // uncited link in the text: ignored
+  const calls = [];
+  const fake = async (url, opts) => { const b = JSON.parse(opts.body); calls.push(b); return { ok: calls.length > 1, status: calls.length > 1 ? 200 : 400, json: async () => (calls.length > 1 ? cited('https://youtu.be/gGdGFtwCNBE') : { error: { message: 'filters not supported' } }) }; };
+  const r = await findVideo({ key: FAKE_KEY, model: 'gpt-6.2-sol', query: 'mr brightside', fetchImpl: fake });
+  assert.equal(r.video.url, 'https://www.youtube.com/watch?v=gGdGFtwCNBE');
+  assert.deepEqual(calls[0].tools[0].filters, { allowed_domains: ['youtube.com'] }); assert.equal(calls[1].tools[0].filters, undefined);
+  assert.ok(VOICE_TOOLS.some((t) => t.name === 'play_music'));
+});

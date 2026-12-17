@@ -2,6 +2,7 @@
 // Pure module (no DOM), tested. Wording follows the desktop JARVIS so the same phrases work on both.
 import { parseCalc } from './calc.js';
 import { parseReminder, parseTimer, parseReminderCommand } from './reminders.js';
+import { parsePlay } from './music.js';
 
 export function clean(text) {
   let t = String(text || '').toLowerCase().trim();
@@ -19,6 +20,7 @@ export const HELP = [
   'TIMERS: "set a timer for 10 minutes".',
   'REMINDERS: "remind me to call mum at 6", "what are my reminders", "cancel the mum reminder".',
   'MEMORY: "remember that I …", "what do you remember about me", "forget …".',
+  'MUSIC: "play Mr Brightside", "put on some jazz" (opens it on YouTube).',
   'SPEND: "how much have I spent", "set a daily limit of 2 dollars".',
   '"Clear the chat" starts a fresh conversation. "Lock" locks JARVIS.',
 ];
@@ -38,6 +40,7 @@ export function parse(raw, now = new Date()) {
   if (m && !/^(?:me|it)$/.test(m[1])) { const i = String(raw).toLowerCase().indexOf(m[1]); return { type: 'remember', note: i >= 0 ? String(raw).trim().slice(i, i + m[1].length) : m[1] }; }
   m = t.match(/^forget (?:that |about |the note about |what i said about )?(.{3,120})$/);
   if (m && !/^(?:it|that|about it|this)$/.test(m[1])) return { type: 'forget', about: m[1] };
+  { const p = parsePlay(t); if (p) return p; }
   if (/^how much (?:have i|did i|i've) spen[dt]|^(?:what(?:'s| is) )?my (?:ai )?spend|^spend(?:ing)?(?: so far| this month| today)?$/.test(t)) return { type: 'spend' };
   m = t.match(/^(?:set |put )?(?:a |the |my )?(daily|monthly|month|day) (?:spend(?:ing)? |ai |cost |budget )?(?:limit|cap|budget) (?:to |of |at )?\$?(\d+(?:\.\d+)?)(?: dollars?| bucks)?$/);
   if (m) return { type: 'spend_cap', per: /day|daily/.test(m[1]) ? 'daily' : 'monthly', value: Number(m[2]) };
