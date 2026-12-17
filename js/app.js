@@ -1,5 +1,5 @@
-// JARVIS Lite: the phone app. Typed and spoken questions, live voice, offline maths, timers, reminders, memory and
-// spend limits. Everything is kept on this iPhone; OpenAI is the only service it talks to.
+// JARVIS Lite: the phone app. A talking JARVIS core like the laptop's (no transcript): tap the orb to talk; cards,
+// images, music and reminders open as overlay panels. Offline maths, timers, reminders, memory and spend limits. Everything is kept on this iPhone; OpenAI is the only service it talks to.
 import { Store } from './store.js';
 import { Vault, validPin, looksLikeKey } from './vault.js';
 import { assist, sessionConfig, testKey, OpenAIError } from './openai.js';
@@ -11,8 +11,10 @@ import { buildIcs } from './ics.js';
 import { LiveVoice } from './voice.js';
 import { sortFiles, memoryFile } from './laptop.js';
 import { findVideo, youtubeSearchUrl } from './music.js';
+import { Core, audioMeter } from './core.js';
+import { generateImage, IMAGE_COST } from './images.js';
 
-export const VERSION = '0.3.0';
+export const VERSION = '0.4.0';
 const $ = (s) => document.querySelector(s);
 const store = new Store(), vault = new Vault();
 const usd = (n) => '$' + (n || 0).toFixed(n >= 10 ? 2 : n >= 0.01 ? 2 : 3);
@@ -55,12 +57,21 @@ document.addEventListener('visibilitychange', () => {
 });
 function lockNow() { voice.disconnect(); vault.lock(); start(); }
 
-// ------------------------------------------------------------------ feed
-const feed = $('#feed');
-function add(kind, html) {
-  const el = document.createElement('div'); el.className = 'm ' + kind; el.innerHTML = html;
-  feed.append(el); feed.scrollTop = feed.scrollHeight; return el;
+// ------------------------------------------------------------------ core and overlay panels (no transcript)
+let core = null;
+try { core = new Core($('#core')); } catch { /* no canvas: the plain screen still works */ }
+const panels = $('#panels');
+function dockCore() { const n = panels.children.length; core?.setDocked(n > 0); $('#app').classList.toggle('docked', n > 0); }
+/** Open an overlay panel (newest on top, at most 3). Returns its body element. */
+function openPanel(html) {
+  const el = document.createElement('section'); el.className = 'panel';
+  el.innerHTML = `<button class="x" aria-label="Close panel">✕</button><div class="pbody">${html}</div>`;
+  panels.prepend(el);
+  while (panels.children.length > 3) panels.lastElementChild.remove();
+  dockCore(); return el.querySelector('.pbody');
 }
+function closePanels() { panels.innerHTML = ''; dockCore(); }
+panels.addEventListener('click', (e) => { const x = e.target.closest('button.x'); if (x) { x.parentElement.remove(); dockCore(); } });
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function cardHtml(c, steps = '') {
   if (!c) return steps ? `<div class="card"><div class="steps">${esc(steps)}</div></div>` : '';
@@ -75,23 +86,32 @@ function cardHtml(c, steps = '') {
   return `<div class="card">${steps ? `<div class="steps">${esc(steps)}</div>` : ''}<h3>${esc(c.title)}</h3>${body}</div>`;
 }
 const linksHtml = (links) => links?.length ? `<div class="links">${links.map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.title)}</a>`).join('')}</div>` : '';
-const jarvis = (say, extra = '') => add('jarvis', `<div class="who">J.A.R.V.I.S.</div>${say ? `<div>${esc(say)}</div>` : ''}${extra}`);
+/** JARVIS answers out loud; anything to look at (a card, links, a button) opens as a panel. With speech off, or
+ *  while it can't speak, a short answer shows briefly as a toast instead. Returns the panel body, if any. */
+function jarvis(say, extra = '') {
+  const el = extra ? openPanel(extra) : null;
+  if (say && !speak(say) && !extra) toast(say);
+  return el;
+}
 function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), Math.min(12000, Math.max(3500, t.length * 60))); }
-function status(t, cls = '') { const s = $('#status'); s.textContent = t; s.className = 'pill ' + cls; }
+/** The core's state (colour and pulse) and the small label under it. */
+function status(t, state = 'idle') { $('#state').textContent = t; core?.setState(state); $('#app').dataset.state = state; }
 
 function greet() {
   const h = new Date().getHours(), part = h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening';
-  jarvis(`Good ${part}, sir. Ask me anything, or tap the round button to talk.`);
+  jarvis(`Good ${part}, sir. Tap the core to talk to me.`);
 }
 
 // ------------------------------------------------------------------ speaking typed answers (on-device voice)
 function speak(text) {
-  if (!store.settings.speak_answers || !text || voice.connected || !('speechSynthesis' in window)) return;
+  if (!store.settings.speak_answers || !text || voice.connected || !('speechSynthesis' in window)) return false;
   speechSynthesis.cancel();
   const u = new SpeechSynthesisUtterance(text), vs = speechSynthesis.getVoices();
   u.voice = vs.find((v) => /en-GB/i.test(v.lang) && /Daniel|Arthur|Oliver|Male/i.test(v.name)) || vs.find((v) => /en-GB/i.test(v.lang)) || null;
   u.lang = 'en-GB'; u.rate = 1.02;
-  speechSynthesis.speak(u);
+  u.onstart = () => { if (!voice.connected) status('SPEAKING', 'speaking'); };
+  u.onend = u.onerror = () => { if (!voice.connected && !busy) status('TAP TO TALK'); };
+  speechSynthesis.speak(u); return true;
 }
 
 // ------------------------------------------------------------------ asking
@@ -99,7 +119,6 @@ let busy = false;
 $('#ask').addEventListener('submit', (e) => { e.preventDefault(); const t = $('#q').value.trim(); if (!t) return; $('#q').value = ''; handle(t); });
 
 async function handle(text) {
-  add('you', esc(text));
   const c = parse(text);
   if (c) return local(c);
   if (voice.connected) { voice.sendText(text); return; }
@@ -115,32 +134,27 @@ function spendGate() {
 async function askAI(text) {
   if (busy) return toast('One moment, still thinking about the last one.');
   if (!spendGate()) return;
-  busy = true; $('#ring').classList.add('busy'); status('THINKING');
-  const el = jarvis('', cardHtml(null, 'THINKING…'));
+  busy = true; status('THINKING', 'thinking');
   const s = store.settings;
   try {
     const { reply, meta } = await assist({ key: vault.key, settings: s, persona: store.persona, memory: store.memoryText(), refs: store.refsText(), history: store.history, utterance: text,
-      onProgress: (step, extra) => {
-        const label = { thinking: 'THINKING…', searching: 'SEARCHING THE WEB…', writing: 'WRITING…' }[step] || '';
-        status(label.replace('…', ''));
-        el.innerHTML = `<div class="who">J.A.R.V.I.S.</div>${cardHtml(extra?.card || null, label)}`; feed.scrollTop = feed.scrollHeight;
-      } });
-    el.innerHTML = `<div class="who">J.A.R.V.I.S.</div>${reply.say ? `<div>${esc(reply.say)}</div>` : ''}${cardHtml(reply.card)}${linksHtml(reply.links)}`;
-    feed.scrollTop = feed.scrollHeight;
+      onProgress: (step) => status({ thinking: 'THINKING', searching: 'SEARCHING THE WEB', writing: 'WRITING' }[step] || 'THINKING', 'thinking') });
     for (const m of reply.memory) applyMemory(m.op, m.text);
     store.pushHistory('user', text); store.pushHistory('assistant', reply.say + (reply.card ? `\n${reply.card.title}: ${reply.card.body}` : ''));
     store.addSpend(reasoningCost(s.model, meta.usage) || 0);
-    speak(reply.say);
+    busy = false; status('TAP TO TALK');
+    jarvis(reply.say, reply.card || reply.links.length ? cardHtml(reply.card || { title: 'Links', body: '' }) + linksHtml(reply.links) : '');
   } catch (e) {
-    el.className = 'm err'; el.textContent = e instanceof OpenAIError ? e.message : `Something went wrong: ${e.message}`;
-  } finally { busy = false; $('#ring').classList.remove('busy'); status(voice.connected ? 'LIVE' : 'READY', voice.connected ? 'live' : ''); refresh(); }
+    busy = false; status('ERROR', 'error'); setTimeout(() => !busy && !voice.connected && status('TAP TO TALK'), 2500);
+    toast(e instanceof OpenAIError ? e.message : `Something went wrong: ${e.message}`);
+  } finally { busy = false; refresh(); }
 }
 
 function applyMemory(op, text) {
   try {
-    if (op === 'remember') { const r = store.remember(text); if (r.saved) add('sys', `Noted: ${esc(r.note)}`); }
-    else { const gone = store.forget(text); if (gone.length) add('sys', `Forgotten: ${esc(gone.join('; '))}`); }
-  } catch (e) { add('sys', esc(e.message)); }
+    if (op === 'remember') { const r = store.remember(text); if (r.saved) toast(`Noted: ${r.note}`); }
+    else { const gone = store.forget(text); if (gone.length) toast(`Forgotten: ${gone.join('; ')}`); }
+  } catch (e) { toast(e.message); }
 }
 
 // ------------------------------------------------------------------ local commands
@@ -151,11 +165,11 @@ function addReminder(r) {
   return { saved, link: `<a class="cal" href="${url}" download="jarvis-reminder.ics">＋ Add to iPhone Calendar (alerts even when JARVIS is closed)</a>` };
 }
 function local(c) {
-  const say = (t, extra = '') => { jarvis(t, extra); speak(t); };
+  const say = (t, extra = '') => jarvis(t, extra);
   switch (c.type) {
     case 'help': return jarvis('Here is what I can do.', cardHtml({ title: 'Commands', body: HELP.map((h) => '- ' + h).join('\n') }));
     case 'stop': window.speechSynthesis?.cancel(); voice.interrupt(); voice.disconnect('Hung up'); return;
-    case 'clear_chat': store.clearHistory(); feed.innerHTML = ''; return greet();
+    case 'clear_chat': store.clearHistory(); closePanels(); return greet();
     case 'lock': return lockNow();
     case 'calc': return say(c.text);
     case 'remind': {
@@ -179,14 +193,16 @@ function local(c) {
       return say(c.value ? `${c.per === 'daily' ? 'Daily' : 'Monthly'} limit set to ${usd(c.value)}.` : 'Spending limits removed.');
     }
     case 'play': { playMusic(c.query); return; }
+    case 'image': { showImage(c.description); return; }
+    case 'close_panels': return closePanels();
     default: return askAI(c.raw || '');
   }
 }
 
 /** Show a Play button at once (YouTube results), then point it at the exact video when web search finds it. */
 async function playMusic(query, { quiet = false } = {}) {
-  const el = jarvis(`Here's ${query} on YouTube. Tap Play.`, `<a class="cal play" href="${esc(youtubeSearchUrl(query))}" target="_blank" rel="noopener noreferrer">▶ Play ${esc(query)}</a><div class="fine">Finding the exact video…</div>`);
-  if (!quiet) speak('Tap play.');
+  const el = openPanel( `<a class="cal play" href="${esc(youtubeSearchUrl(query))}" target="_blank" rel="noopener noreferrer">▶ Play ${esc(query)}</a><div class="fine">Finding the exact video…</div>`);
+  if (!quiet) speak(`Here's ${query}. Tap play.`);
   const a = el.querySelector('a.play'), note = el.querySelector('.fine');
   if (!vault.unlocked || !navigator.onLine || store.cap().level === 'over') { note.textContent = 'Opens YouTube search results.'; return; }
   const s = store.settings;
@@ -213,53 +229,80 @@ function checkReminders(fromBackground = false) {
   for (const r of store.takeDue()) {
     const late = Date.now() - new Date(r.fireAt).getTime() > 90000;
     const line = reminderSpeech({ ...r, missed: late && fromBackground });
-    chime(); jarvis(line); if (voice.connected) voice.sendText(`[Reminder due now: tell Ben briefly] ${r.text}`); else speak(line);
+    chime(); openPanel(cardHtml({ title: 'Reminder', body: line })); if (voice.connected) voice.sendText(`[Reminder due now: tell Ben briefly] ${r.text}`); else speak(line);
     navigator.serviceWorker?.ready.then((reg) => window.Notification?.permission === 'granted' && reg.showNotification('JARVIS', { body: line, tag: r.id })).catch(() => {});
   }
   refresh();
 }
 setInterval(() => checkReminders(false), 1000);
 
+// ------------------------------------------------------------------ the core pulses with the live audio
+let meterCtx = null, meter = null, meterKind = '';
+function meterFor(st) {
+  const want = st === 'speaking' ? 'out' : st === 'listening' || st === 'hearing' ? 'in' : '';
+  if (want === meterKind) return;
+  meter?.stop(); meter = null; meterKind = want; core?.setLevel(0);
+  const stream = want === 'out' ? voice.remote : want === 'in' ? voice.mic : null;
+  if (!stream) return;
+  try { meterCtx ||= new AudioContext(); meterCtx.resume?.().catch(() => {}); } catch { return; }
+  meter = audioMeter(stream, meterCtx);
+}
+(function tick() { requestAnimationFrame(tick); if (meter && !document.hidden) core?.setLevel(meter.level()); })();
+
+// ------------------------------------------------------------------ pictures
+async function showImage(desc) {
+  if (store.cap().level === 'over') { toast('Spending limit reached: AI pictures are paused.'); return 'The spending limit is reached; tell Ben pictures are paused.'; }
+  const body = openPanel(`<div class="card"><div class="steps">CREATING A PICTURE OF ${esc(desc.toUpperCase())}…</div></div>`);
+  if (!voice.connected) status('CREATING PICTURE', 'thinking');
+  try {
+    const url = await generateImage({ key: vault.key, prompt: desc });
+    store.addSpend(IMAGE_COST); refresh();
+    body.innerHTML = `<img class="gen" alt="${esc(desc)}" src="${url}"><p class="fine">AI-generated picture: ${esc(desc)}</p>`;
+    return 'The picture is on screen.';
+  } catch (e) { body.innerHTML = `<p class="fine">${esc(e.message)}</p>`; return `Error: ${e.message}`; }
+  finally { if (!voice.connected && !busy) status('TAP TO TALK'); }
+}
+
 // ------------------------------------------------------------------ live voice
 const voice = new LiveVoice({
   key: () => vault.key,
   config: () => sessionConfig(store.settings, { persona: store.persona, voice: store.voiceStyle, memory: store.memoryText(), refs: store.refsText() }),
   onState: (st, d) => {
-    const talk = $('#talk');
-    talk.classList.toggle('live', !['off', 'error', 'connecting'].includes(st)); talk.classList.toggle('speaking', st === 'speaking');
-    const label = { connecting: 'CONNECTING', listening: 'LIVE · LISTENING', hearing: 'LIVE · HEARING', thinking: 'LIVE · THINKING', speaking: 'LIVE · SPEAKING', working: 'LIVE · WORKING', off: 'READY', error: 'VOICE ERROR', warn: 'LIVE' }[st] || st.toUpperCase();
-    status(label, st === 'error' ? 'err' : st === 'off' ? '' : 'live');
-    if (st === 'error' || (st === 'off' && d)) add('sys', esc(d || ''));
-    if (st === 'warn' && d) add('sys', esc(d));
+    const look = { connecting: ['CONNECTING', 'thinking'], listening: ['LISTENING', 'listening'], hearing: ['LISTENING', 'listening'], thinking: ['THINKING', 'thinking'],
+      speaking: ['SPEAKING', 'speaking'], working: ['WORKING', 'thinking'], off: ['TAP TO TALK', 'idle'], error: ['VOICE ERROR', 'error'] }[st];
+    if (look) status(...look);
+    meterFor(st);
+    if (st === 'error' || (st === 'off' && d && d !== 'Hung up')) { toast(d || 'Voice error'); if (st === 'error') setTimeout(() => !voice.connected && status('TAP TO TALK'), 2500); }
+    if (st === 'warn' && d) toast(d);
   },
-  onUser: (t, final) => { if (final && t.trim()) add('you', esc(t)); },
-  onJarvis: (t, final) => { if (final && t.trim()) jarvis(t); },
   onUsage: (u) => { store.addSpend(voiceCost(store.settings.voice_model, u) || 0); refresh(); if (store.cap().level === 'over') { voice.disconnect('Spending limit reached: live voice ended.'); } },
   onTool: async (name, a) => {
     if (name === 'deep_think') {
       if (store.cap().level === 'over') return 'The spending limit is reached; tell Ben AI answers are paused.';
-      const s = store.settings, el = jarvis('', cardHtml(null, 'THINKING…'));
+      const s = store.settings;
       try {
-        const { reply, meta } = await assist({ key: vault.key, settings: s, persona: store.persona, memory: store.memoryText(), refs: store.refsText(), history: store.history, utterance: a.question || '',
-          onProgress: (step, extra) => { el.innerHTML = `<div class="who">J.A.R.V.I.S.</div>${cardHtml(extra?.card || null, { thinking: 'THINKING…', searching: 'SEARCHING THE WEB…', writing: 'WRITING…' }[step] || '')}`; } });
-        el.innerHTML = `<div class="who">J.A.R.V.I.S.</div>${cardHtml(reply.card)}${linksHtml(reply.links)}`;
+        const { reply, meta } = await assist({ key: vault.key, settings: s, persona: store.persona, memory: store.memoryText(), refs: store.refsText(), history: store.history, utterance: a.question || '' });
+        if (reply.card || reply.links.length) openPanel(cardHtml(reply.card || { title: 'Links', body: '' }) + linksHtml(reply.links));
         store.addSpend(reasoningCost(s.model, meta.usage) || 0); refresh();
         for (const m of reply.memory) applyMemory(m.op, m.text);
         return `${reply.say}\n${reply.card ? `${reply.card.title}: ${reply.card.body}` : ''}`;
-      } catch (e) { el.className = 'm err'; el.textContent = e.message; return `Error: ${e.message}`; }
+      } catch (e) { toast(e.message); return `Error: ${e.message}`; }
     }
     if (name === 'set_reminder') {
       const r = reminderFromTool(a); if (!r) return 'Could not understand that time.';
-      const { saved, link } = addReminder(r); jarvis(`Reminder set: ${saved.text}, ${whenLabel(saved.due)}.`, link); refresh();
+      const { saved, link } = addReminder(r); openPanel(cardHtml({ title: 'Reminder set', body: `${saved.text}, ${whenLabel(saved.due)}` }) + link); refresh();
       return `Reminder set for ${whenLabel(saved.due)}.`;
     }
     if (name === 'play_music') { const q = String(a.query || '').trim().slice(0, 120); if (!q) return 'What should I play?'; playMusic(q, { quiet: true }); return `A Play button for ${q} is on screen. Tell Ben to tap it.`; }
+    if (name === 'show_image') { const d = String(a.description || '').trim().slice(0, 300); if (!d) return 'What should the picture show?'; return showImage(d); }
+    if (name === 'close_panels') { closePanels(); return 'Panels closed.'; }
     if (name === 'calculate') { const c = parseCalc(String(a.expression || '').toLowerCase()); return c ? c.text : 'I could not work that out exactly.'; }
-    if (name === 'remember') { try { const r = store.remember(a.note); add('sys', `Noted: ${esc(r.note)}`); return 'Saved.'; } catch (e) { return e.message; } }
+    if (name === 'remember') { try { const r = store.remember(a.note); toast(`Noted: ${r.note}`); return 'Saved.'; } catch (e) { return e.message; } }
     if (name === 'forget') { const g = store.forget(a.about); return g.length ? `Removed ${g.length} note(s).` : 'Nothing matched.'; }
     return 'Unknown tool.';
   },
 });
+$('#kb').addEventListener('click', () => { const f = $('#ask'); f.hidden = !f.hidden; if (!f.hidden) $('#q').focus(); });
 $('#talk').addEventListener('click', async () => {
   window.speechSynthesis?.cancel();
   if (voice.connected) { voice.disconnect('Hung up'); return; }
@@ -342,7 +385,7 @@ $('#s-rekey').addEventListener('click', () => { if (confirm('Enter the key again
 $('#s-lock').addEventListener('click', () => { $('#settings').hidden = true; lockNow(); });
 $('#s-wipe').addEventListener('click', () => {
   if (!confirm('Erase your key, memory, reminders, settings and spend history from this phone? This cannot be undone.')) return;
-  voice.disconnect(); store.wipe(); vault.remove(); feed.innerHTML = ''; $('#settings').hidden = true; start();
+  voice.disconnect(); store.wipe(); vault.remove(); closePanels(); $('#settings').hidden = true; start();
 });
 
 // ------------------------------------------------------------------ offline start

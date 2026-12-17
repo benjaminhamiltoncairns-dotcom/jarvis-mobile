@@ -147,3 +147,21 @@ test('music: "play <song>" parsing, YouTube links only from citations', async ()
   assert.deepEqual(calls[0].tools[0].filters, { allowed_domains: ['youtube.com'] }); assert.equal(calls[1].tools[0].filters, undefined);
   assert.ok(VOICE_TOOLS.some((t) => t.name === 'play_music'));
 });
+
+test('core and pictures: laptop-style orb geometry, pulse with the voice, clean image data only', async () => {
+  const { spherePoints, plexusLinks, icosahedron, pulseFor, COLOURS } = await import('../js/core.js');
+  const { imageUrl } = await import('../js/images.js');
+  const pts = spherePoints(300, () => 0.5); assert.equal(pts.length, 300);
+  assert.ok(pts.every((p) => Math.abs(Math.hypot(...p) - 1) < 1e-9));
+  const links = plexusLinks(pts, 0.075); assert.ok(links.length / 2 > 300 && links.length / 2 <= 900);
+  assert.equal(icosahedron(0.55).e.length / 2, 30);
+  assert.deepEqual(Object.keys(COLOURS), ['idle', 'listening', 'thinking', 'speaking', 'error']);
+  assert.equal(pulseFor('idle', 0, 1), 1);
+  assert.ok(pulseFor('speaking', 0.8, 1) > pulseFor('speaking', 0.1, 1)); // louder voice, bigger pulse
+  assert.ok(pulseFor('listening', 0, 0.3) !== 1); // no audio level: gentle breathing instead
+  assert.match(imageUrl('A'.repeat(60) + '=='), /^data:image\/png;base64,A+==$/);
+  assert.equal(imageUrl('"><script>'), null); assert.equal(imageUrl(''), null);
+  assert.deepEqual(parse('show me a picture of a red panda'), { type: 'image', description: 'a red panda' });
+  assert.deepEqual(parse('close the panels'), { type: 'close_panels' });
+  assert.ok(['show_image', 'close_panels'].every((n) => VOICE_TOOLS.some((t) => t.name === n)));
+});

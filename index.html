@@ -40,21 +40,23 @@
     <button id="lk-forgot" class="link">Forgot PIN? Enter the key again</button>
   </section>
 
-  <!-- Main -->
-  <main id="app" hidden>
+  <!-- Main: the JARVIS core (no transcript). Tap the core to talk; panels open over it. -->
+  <main id="app" data-state="idle" hidden>
+    <canvas id="core" aria-hidden="true"></canvas>
     <header>
-      <div class="brand"><span class="ring" id="ring"></span>J.A.R.V.I.S.</div>
-      <span id="status" class="pill">READY</span>
+      <div class="brand">J.A.R.V.I.S.</div>
       <button id="spend" class="chip" title="Estimated AI spend">$0.00</button>
       <button id="open-settings" class="icon" aria-label="Settings">⚙</button>
     </header>
+    <button id="talk" aria-label="Talk to JARVIS"></button>
+    <div id="state" class="state" aria-live="polite">TAP TO TALK</div>
     <div id="next" class="next" hidden></div>
-    <div id="feed" aria-live="polite"></div>
-    <form id="ask">
-      <input id="q" type="text" enterkeyhint="send" autocomplete="off" placeholder="Ask JARVIS…" aria-label="Ask JARVIS">
+    <div id="panels"></div>
+    <form id="ask" hidden>
+      <input id="q" type="text" enterkeyhint="send" autocomplete="off" placeholder="Type to JARVIS…" aria-label="Type to JARVIS">
       <button id="send" type="submit" aria-label="Send">➤</button>
-      <button id="talk" type="button" aria-label="Talk"><span></span></button>
     </form>
+    <button id="kb" class="icon" aria-label="Type instead">⌨</button>
   </main>
 
   <!-- Settings sheet -->

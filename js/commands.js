@@ -15,11 +15,12 @@ export function clean(text) {
 
 export const HELP = [
   'Ask anything: JARVIS searches the web when it needs to.',
-  'Talk: tap the round button for live voice, tap again to hang up.',
+  'Talk: tap the core for live voice, tap it again to hang up. The keyboard button lets you type.',
   'MATHS: "15% of 240", "12 times 7", "5 miles in km" (offline, free).',
   'TIMERS: "set a timer for 10 minutes".',
   'REMINDERS: "remind me to call mum at 6", "what are my reminders", "cancel the mum reminder".',
   'MEMORY: "remember that I …", "what do you remember about me", "forget …".',
+  'PICTURES: "show me a picture of a red panda" (AI-generated, about a cent). "Close the panels" tidies up.',
   'MUSIC: "play Mr Brightside", "put on some jazz" (opens it on YouTube).',
   'SPEND: "how much have I spent", "set a daily limit of 2 dollars".',
   '"Clear the chat" starts a fresh conversation. "Lock" locks JARVIS.',
@@ -41,6 +42,9 @@ export function parse(raw, now = new Date()) {
   m = t.match(/^forget (?:that |about |the note about |what i said about )?(.{3,120})$/);
   if (m && !/^(?:it|that|about it|this)$/.test(m[1])) return { type: 'forget', about: m[1] };
   { const p = parsePlay(t); if (p) return p; }
+  let im = t.match(/^(?:show me|draw|create|make|generate|give me)(?: me)? (?:an? |the )?(?:image|picture|photo|drawing|illustration) of (.{2,200})$/);
+  if (im) return { type: 'image', description: im[1] };
+  if (/^(?:close|hide|clear) (?:the |all )?(?:panels?|cards?|windows?|overlays?)$|^close (?:it|that|this)$/.test(t)) return { type: 'close_panels' };
   if (/^how much (?:have i|did i|i've) spen[dt]|^(?:what(?:'s| is) )?my (?:ai )?spend|^spend(?:ing)?(?: so far| this month| today)?$/.test(t)) return { type: 'spend' };
   m = t.match(/^(?:set |put )?(?:a |the |my )?(daily|monthly|month|day) (?:spend(?:ing)? |ai |cost |budget )?(?:limit|cap|budget) (?:to |of |at )?\$?(\d+(?:\.\d+)?)(?: dollars?| bucks)?$/);
   if (m) return { type: 'spend_cap', per: /day|daily/.test(m[1]) ? 'daily' : 'monthly', value: Number(m[2]) };
