@@ -33,10 +33,13 @@ async function run(name, browserType, ctxOpts) {
   page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
   page.on('console', (m) => { if (m.type() === 'error') problems.push('console: ' + m.text()); });
   await ctx.route('https://api.openai.com/**', async (route) => {
-    const req = route.request(); seenKeys.push(req.headers().authorization);
-    if (req.url().endsWith('/models')) return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}', headers: { 'access-control-allow-origin': '*' } });
-    if (req.url().endsWith('/responses')) return route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse, headers: { 'access-control-allow-origin': '*' } });
-    return route.fulfill({ status: 404, body: '{}', headers: { 'access-control-allow-origin': '*' } });
+    const req = route.request();
+    const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors }); // CORS preflight (WebKit sends it)
+    seenKeys.push(req.headers().authorization);
+    if (req.url().endsWith('/models')) return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}', headers: cors });
+    if (req.url().endsWith('/responses')) return route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse, headers: cors });
+    return route.fulfill({ status: 404, body: '{}', headers: cors });
   });
   const feedHas = (re, ms = 8000) => page.waitForFunction((src) => new RegExp(src).test(document.querySelector('#feed').textContent), re.source, { timeout: ms }).then(() => true, () => false);
   const ask = async (t) => { await page.fill('#q', t); await page.click('#send'); };
@@ -44,7 +47,9 @@ async function run(name, browserType, ctxOpts) {
   await page.goto(URL_);
   r.setupShown = await page.isVisible('#setup');
   await page.fill('#su-key', FAKE_KEY); await page.fill('#su-pin', '2468'); await page.fill('#su-pin2', '2468'); await page.click('#su-go');
-  await page.waitForSelector('#app:not([hidden])', { timeout: 15000 });
+  if (!(await page.waitForSelector('#app:not([hidden])', { timeout: 20000 }).then(() => true, () => false))) {
+    console.log(`FAIL ${name} setup did not finish: "${await page.textContent('#su-msg')}" problems=${JSON.stringify(problems)}`); await browser.close(); return false;
+  }
   r.keyNotPlain = await page.evaluate((k) => !Object.values(localStorage).some((v) => v.includes(k)), FAKE_KEY);
   await ask('what is 12 times 7'); r.calc = await feedHas(/12 times 7 is 84/);
   await ask('what is the capital of France'); r.ai = await feedHas(/Lovely in the spring/) && await page.isVisible('.card h3 >> text=Capital of France');
