@@ -165,3 +165,14 @@ test('core and pictures: laptop-style orb geometry, pulse with the voice, clean 
   assert.deepEqual(parse('close the panels'), { type: 'close_panels' });
   assert.ok(['show_image', 'close_panels'].every((n) => VOICE_TOOLS.some((t) => t.name === n)));
 });
+
+test('search: "search for …" opens a results panel built only from cited https pages', async () => {
+  const { parseSearch, cleanResults } = await import('../js/search.js');
+  assert.deepEqual(parse('search for electric cars under 30k'), { type: 'search', query: 'electric cars under 30k' });
+  assert.deepEqual(parse('Jarvis, google best pubs in leeds'), { type: 'search', query: 'best pubs in leeds' });
+  assert.deepEqual(parseSearch('search the web for leeds weather'), { type: 'search', query: 'leeds weather' });
+  assert.equal(parse('what is the capital of France'), null); // questions still get a spoken answer
+  assert.deepEqual(cleanResults([{ url: 'https://www.bbc.co.uk/news?utm_source=x#top', title: 'BBC' }, { url: 'https://www.bbc.co.uk/news', title: 'dup' },
+    { url: 'http://plain.example/', title: 'x' }, { url: 'javascript:alert(1)', title: 'y' }]), [{ url: 'https://www.bbc.co.uk/news', title: 'BBC', host: 'bbc.co.uk' }]);
+  assert.ok(VOICE_TOOLS.some((t) => t.name === 'show_search_results'));
+});

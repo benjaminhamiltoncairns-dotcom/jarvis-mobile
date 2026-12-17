@@ -44,6 +44,8 @@ async function run(name, browserType, ctxOpts, { sw = true } = {}) {
     seenKeys.push(req.headers().authorization);
     if (req.url().endsWith('/models')) return route.fulfill({ status: 200, contentType: 'application/json', body: '{"data":[]}', headers: cors });
     if (req.url().endsWith('/images/generations')) return route.fulfill({ status: 200, contentType: 'application/json', headers: cors, body: JSON.stringify({ data: [{ b64_json: PNG }] }) });
+    if (req.url().endsWith('/responses') && /Search the web for what Ben asks/.test(req.postData() || '')) return route.fulfill({ status: 200, contentType: 'application/json', headers: cors,
+      body: JSON.stringify({ output: [{ type: 'message', content: [{ type: 'output_text', text: 'Results.', annotations: [{ type: 'url_citation', url: 'https://www.bbc.co.uk/weather?utm_source=x', title: 'BBC Weather' }, { type: 'url_citation', url: 'http://insecure.example/', title: 'Insecure' }] }] }], usage: { input_tokens: 400, output_tokens: 40 } }) });
     if (req.url().endsWith('/responses') && /YouTube video/.test(req.postData() || '')) return route.fulfill({ status: 200, contentType: 'application/json', headers: cors,
       body: JSON.stringify({ output: [{ type: 'web_search_call' }, { type: 'message', content: [{ type: 'output_text', text: 'Here it is.', annotations: [{ type: 'url_citation', url: 'https://www.youtube.com/watch?v=gGdGFtwCNBE', title: 'The Killers - Mr. Brightside - YouTube' }] }] }], usage: { input_tokens: 500, output_tokens: 50 } }) });
     if (req.url().endsWith('/responses')) return route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse, headers: cors });
@@ -72,6 +74,8 @@ async function run(name, browserType, ctxOpts, { sw = true } = {}) {
   await ask('set a timer for 5 seconds'); r.timerSet = await feedHas(/Timer set: 5 seconds/);
   r.timerFired = await feedHas(/Time's up|That's your 5 second timer|5 second timer has finished/, 12000);
   await ask('remind me to call mum at 6'); r.reminder = await page.waitForSelector('#panels a.cal', { timeout: 8000 }).then(() => true, () => false);
+  await ask('search for the weather in leeds');
+  r.search = await page.waitForSelector('#panels .results a[href="https://www.bbc.co.uk/weather"]', { timeout: 8000 }).then(() => true, () => false) && !(await page.$('#panels .results a[href^="http:"]'));
   await ask('play mr brightside');
   r.music = await page.waitForFunction(() => document.querySelector('a.play')?.href === 'https://www.youtube.com/watch?v=gGdGFtwCNBE', null, { timeout: 8000 }).then(() => true, () => false)
     && /Play The Killers - Mr\. Brightside/.test(await page.textContent('a.play'));
@@ -90,7 +94,7 @@ async function run(name, browserType, ctxOpts, { sw = true } = {}) {
   r.offlineCache = !sw ? 0 : await page.evaluate(async () => { await navigator.serviceWorker?.ready; const keys = await caches.keys(); const c = keys[0] && await caches.open(keys[0]); return c ? (await c.keys()).length : 0; }).catch(() => 0);
   await page.screenshot({ path: `/tmp/jarvis-lite-${name}.png`, caret: 'initial' }); // the default injects a <style>, which our CSP rightly refuses
   await browser.close();
-  const ok = r.setupShown && r.keyNotPlain && r.noTranscript && r.coreDrawn && r.calc && r.ai && r.panelsClosed && r.picture && r.keySentOnlyToOpenAI && r.timerSet && r.timerFired && r.reminder && r.settings && r.laptopFiles && r.music && r.locked && r.wrongPin && r.unlocked && (!sw || r.offlineCache >= 10) && !problems.length;
+  const ok = r.setupShown && r.keyNotPlain && r.noTranscript && r.coreDrawn && r.calc && r.ai && r.panelsClosed && r.picture && r.search && r.keySentOnlyToOpenAI && r.timerSet && r.timerFired && r.reminder && r.settings && r.laptopFiles && r.music && r.locked && r.wrongPin && r.unlocked && (!sw || r.offlineCache >= 10) && !problems.length;
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${JSON.stringify(r)}${problems.length ? ' problems=' + JSON.stringify(problems) : ''}`);
   return ok;
 }
