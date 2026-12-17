@@ -65,7 +65,7 @@ async function run(name, browserType, ctxOpts, { sw = true } = {}) {
   r.wrongPin = await page.waitForFunction(() => /Wrong PIN/.test(document.querySelector('#lk-msg').textContent), null, { timeout: 15000 }).then(() => true, () => false);
   await page.fill('#lk-pin', '2468'); await page.click('#lk-go'); r.unlocked = await page.waitForSelector('#app:not([hidden])', { timeout: 15000 }).then(() => true, () => false);
   r.offlineCache = !sw ? 0 : await page.evaluate(async () => { await navigator.serviceWorker?.ready; const keys = await caches.keys(); const c = keys[0] && await caches.open(keys[0]); return c ? (await c.keys()).length : 0; }).catch(() => 0);
-  await page.screenshot({ path: `/tmp/jarvis-lite-${name}.png` });
+  await page.screenshot({ path: `/tmp/jarvis-lite-${name}.png`, caret: 'initial' }); // the default injects a <style>, which our CSP rightly refuses
   await browser.close();
   const ok = r.setupShown && r.keyNotPlain && r.calc && r.ai && r.keySentOnlyToOpenAI && r.timerSet && r.timerFired && r.reminder && r.settings && r.locked && r.wrongPin && r.unlocked && (!sw || r.offlineCache >= 10) && !problems.length;
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${JSON.stringify(r)}${problems.length ? ' problems=' + JSON.stringify(problems) : ''}`);
