@@ -1,0 +1,96 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { parse, clean } from '../js/commands.js';
+import { Store, capState, noteProblem } from '../js/store.js';
+import { seal, open, Vault, validPin, looksLikeKey, lockoutSeconds } from '../js/vault.js';
+import { cleanReply, parseResponse, partialCard, readStream, assist, sessionConfig, characterSection, VOICE_TOOLS } from '../js/openai.js';
+import { reasoningCost, voiceCost } from '../js/catalog.js';
+import { buildIcs } from '../js/ics.js';
+
+class Mem { constructor() { this.m = new Map(); } getItem(k) { return this.m.has(k) ? this.m.get(k) : null; } setItem(k, v) { this.m.set(k, String(v)); } removeItem(k) { this.m.delete(k); } key(i) { return [...this.m.keys()][i] ?? null; } get length() { return this.m.size; } }
+const FAKE_KEY = 'sk-' + 'test'.repeat(8); // not a real key
+const NOW = new Date(2026, 11, 17, 18, 0, 0);
+
+test('local commands: maths, timers, reminders, memory, spend', () => {
+  assert.equal(clean('Hey Jarvis, what is 12 times 7?'), 'what is 12 times 7');
+  assert.deepEqual(parse('what is 12 times 7'), { type: 'calc', text: '12 times 7 is 84.', result: 84 });
+  assert.equal(parse('5 miles in km').text, '5 miles is 8.05 kilometres.');
+  const t = parse('set a timer for 10 minutes', NOW); assert.equal(t.type, 'remind'); assert.equal(new Date(t.due) - NOW, 600000);
+  const r = parse('remind me to call mum at 6', new Date(2026, 11, 17, 15, 0)); assert.equal(r.text, 'to call mum'); assert.equal(new Date(r.due).getHours(), 18);
+  assert.equal(parse('what are my reminders').type, 'reminders');
+  assert.deepEqual(parse('Remember that I prefer Celsius'), { type: 'remember', note: 'I prefer Celsius' });
+  assert.equal(parse('forget celsius').type, 'forget');
+  assert.equal(parse('how much have I spent').type, 'spend');
+  assert.deepEqual(parse('set a daily limit of 2 dollars'), { type: 'spend_cap', per: 'daily', value: 2 });
+  assert.equal(parse('clear the chat').type, 'clear_chat');
+  assert.equal(parse('who won the 1966 world cup'), null); // goes to the AI
+});
+
+test('store: settings coercion, notes guard, reminders, spend caps, wipe', () => {
+  let t = NOW; const s = new Store(new Mem(), () => t);
+  assert.equal(s.settings.model, 'gpt-6.2-sol');
+  s.setSettings({ cap_daily: '2', web_search: 'false', bogus: 1, cap_monthly: -5 });
+  assert.equal(s.settings.cap_daily, 2); assert.equal(s.settings.web_search, false); assert.equal(s.settings.cap_monthly, 20);
+  assert.throws(() => s.remember('my password is hunter2'), /password/);
+  assert.equal(s.remember('Ben likes tea').saved, true); assert.equal(s.remember('ben likes tea').duplicate, true);
+  assert.deepEqual(s.forget('tea'), ['Ben likes tea']);
+  s.addReminder({ text: 'to call mum', due: new Date(NOW.getTime() + 60000).toISOString(), lead: 0 });
+  assert.equal(s.takeDue().length, 0); t = new Date(NOW.getTime() + 61000); assert.equal(s.takeDue().length, 1); assert.equal(s.reminders.length, 0);
+  s.addSpend(1.7); assert.equal(s.cap().level, 'warn'); s.addSpend(0.5); assert.equal(s.cap().level, 'over');
+  assert.deepEqual(capState({ today: 0, month: 0 }, {}), { level: 'ok', per: null });
+  assert.equal(noteProblem('card 4111 1111 1111 1111'), 'looks like a card or account number');
+  s.wipe(); assert.equal(s.s.length, 0);
+});
+
+test('vault: key sealed with a PIN, wrong PIN rejected, lockout grows', async () => {
+  assert.ok(looksLikeKey(FAKE_KEY)); assert.ok(!looksLikeKey('hello')); assert.ok(validPin('1234')); assert.ok(!validPin('12a4'));
+  const blob = await seal(FAKE_KEY, '2468');
+  assert.ok(!JSON.stringify(blob).includes(FAKE_KEY));
+  assert.equal(await open(blob, '2468'), FAKE_KEY);
+  await assert.rejects(open(blob, '1111'), /Wrong PIN/);
+  assert.equal(lockoutSeconds(4), 0); assert.equal(lockoutSeconds(5), 30); assert.equal(lockoutSeconds(7), 120);
+  let clock = 0; const mem = new Mem(), v = new Vault(mem, globalThis.crypto, () => clock);
+  await v.save(FAKE_KEY, '2468'); v.lock(); assert.equal(v.unlocked, false);
+  for (let i = 0; i < 5; i++) await assert.rejects(v.unlock('0000'));
+  await assert.rejects(v.unlock('2468'), /Too many/);
+  clock += 31000; assert.equal(await v.unlock('2468'), true); assert.equal(v.key, FAKE_KEY);
+  assert.ok(![...mem.m.values()].some((x) => x.includes(FAKE_KEY)), 'key never stored in plain text');
+});
+
+test('openai: parse, clean (links only from citations), partial card', () => {
+  const data = { output: [{ type: 'web_search_call' }, { type: 'message', content: [{ type: 'output_text', text: '{"say":"Hi"}', annotations: [{ type: 'url_citation', url: 'https://bbc.co.uk/x', title: 'BBC' }] }] }] };
+  const p = parseResponse(data); assert.equal(p.searches, 1); assert.equal(p.sources.length, 1);
+  const r = cleanReply({ say: 'Hi', card: { title: 'T', body: 'B' }, links: [{ title: 'Evil', url: 'https://evil.example' }, { title: 'BBC', url: 'https://bbc.co.uk/x' }], memory: [{ op: 'remember', text: 'x' }, { op: 'hack', text: 'y' }] }, p.sources);
+  assert.deepEqual(r.links, [{ title: 'BBC', url: 'https://bbc.co.uk/x' }]); assert.equal(r.memory.length, 1);
+  assert.deepEqual(partialCard('{"say":"x","card":{"title":"Weather","body":"Sunny and'), { title: 'Weather', body: 'Sunny and' });
+  assert.equal(partialCard('{"card": null'), null);
+  assert.match(characterSection({ persona: 'P', memory: '- a' }), /PERSONA \(written by Ben\):\nP/);
+});
+
+const sse = (events) => new Response(new ReadableStream({ start(c) { for (const e of events) c.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(e)}\n\n`)); c.close(); } }), { headers: { 'content-type': 'text/event-stream' } });
+
+test('assist: streams, falls back when a model rejects effort, prices the call', async () => {
+  const calls = [];
+  const final = { output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ say: 'Paris.', card: null, links: [], memory: [] }) }] }], usage: { input_tokens: 1000, output_tokens: 100 } };
+  const fetchImpl = async (url, o) => {
+    const body = JSON.parse(o.body); calls.push(body);
+    assert.equal(url, 'https://api.openai.com/v1/responses'); assert.equal(o.headers.Authorization, `Bearer ${FAKE_KEY}`);
+    if (body.reasoning) return new Response(JSON.stringify({ error: { message: 'reasoning.effort is not supported' } }), { status: 400 });
+    return sse([{ type: 'response.created' }, { type: 'response.output_text.delta', delta: '{"say":"Paris."' }, { type: 'response.completed', response: final }]);
+  };
+  const steps = [];
+  const s = { model: 'gpt-6.2-sol', effort: 'low', web_search: true, max_tokens: 4000, memory_mode: 'auto' };
+  const { reply, meta } = await assist({ key: FAKE_KEY, settings: s, persona: 'P', memory: '', history: [], utterance: 'capital of France', onProgress: (st) => steps.push(st), fetchImpl });
+  assert.equal(reply.say, 'Paris.'); assert.equal(calls.length, 2); assert.equal(calls[1].reasoning, undefined); assert.equal(calls[1].store, false);
+  assert.ok(steps.includes('thinking') && steps.includes('writing'));
+  assert.equal(reasoningCost('gpt-6.2-sol', meta.usage), (1000 * 2 + 100 * 10) / 1e6);
+  await assert.rejects(assist({ key: '', settings: s, utterance: 'x', fetchImpl }), /locked/);
+});
+
+test('voice session config, voice cost and calendar file', () => {
+  const cfg = sessionConfig({ voice_model: 'gpt-realtime-2.1-mini', voice_name: 'cedar', memory_mode: 'auto' }, { persona: 'P', voice: 'V', memory: '' }, NOW);
+  assert.equal(cfg.model, 'gpt-realtime-2.1-mini'); assert.equal(cfg.audio.output.voice, 'cedar'); assert.equal(cfg.tools, VOICE_TOOLS); assert.match(cfg.instructions, /VOICE AND MANNER:\nV/);
+  assert.ok(voiceCost('gpt-realtime-2.1-mini', { input_tokens: 100, output_tokens: 100 }) > 0);
+  const ics = buildIcs({ id: 'abc', text: 'call mum, then tea', due: '2026-12-17T18:00:00.000Z', lead: 5 }, NOW);
+  assert.match(ics, /DTSTART:20261217T180000Z/); assert.match(ics, /TRIGGER:-PT5M/); assert.match(ics, /SUMMARY:Call mum\\, then tea/); assert.ok(ics.includes('\r\n'));
+});

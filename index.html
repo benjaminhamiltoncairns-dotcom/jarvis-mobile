@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' https://api.openai.com; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#050b14">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="JARVIS">
+  <title>J.A.R.V.I.S.</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <link rel="icon" type="image/png" href="icons/icon-192.png">
+  <link rel="stylesheet" href="css/app.css">
+  <script type="module" src="js/app.js"></script>
+</head>
+<body>
+  <!-- First run: OpenAI key + PIN -->
+  <section id="setup" class="screen" hidden>
+    <div class="brand big"><span class="ring"></span>J.A.R.V.I.S.</div>
+    <p class="lead">Your assistant, on your iPhone. Your OpenAI key is kept on this phone only, locked with a PIN, and sent only to OpenAI.</p>
+    <label>OpenAI API key<input id="su-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-…"></label>
+    <label>Choose a PIN (4 to 12 digits)<input id="su-pin" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]*"></label>
+    <label>PIN again<input id="su-pin2" type="password" inputmode="numeric" autocomplete="new-password" pattern="[0-9]*"></label>
+    <button id="su-go" class="primary">Save and start</button>
+    <p id="su-msg" class="msg"></p>
+    <p class="fine">Tip: set a monthly spending limit in your OpenAI dashboard as well. If you haven't yet, add JARVIS to your home screen first: Share › Add to Home Screen.</p>
+  </section>
+
+  <!-- Locked: PIN -->
+  <section id="lock" class="screen" hidden>
+    <div class="brand big"><span class="ring"></span>J.A.R.V.I.S.</div>
+    <p class="lead">Enter your PIN to unlock.</p>
+    <input id="lk-pin" type="password" inputmode="numeric" autocomplete="current-password" pattern="[0-9]*" aria-label="PIN">
+    <button id="lk-go" class="primary">Unlock</button>
+    <p id="lk-msg" class="msg"></p>
+    <button id="lk-forgot" class="link">Forgot PIN? Enter the key again</button>
+  </section>
+
+  <!-- Main -->
+  <main id="app" hidden>
+    <header>
+      <div class="brand"><span class="ring" id="ring"></span>J.A.R.V.I.S.</div>
+      <span id="status" class="pill">READY</span>
+      <button id="spend" class="chip" title="Estimated AI spend">$0.00</button>
+      <button id="open-settings" class="icon" aria-label="Settings">⚙</button>
+    </header>
+    <div id="next" class="next" hidden></div>
+    <div id="feed" aria-live="polite"></div>
+    <form id="ask">
+      <input id="q" type="text" enterkeyhint="send" autocomplete="off" placeholder="Ask JARVIS…" aria-label="Ask JARVIS">
+      <button id="send" type="submit" aria-label="Send">➤</button>
+      <button id="talk" type="button" aria-label="Talk"><span></span></button>
+    </form>
+  </main>
+
+  <!-- Settings sheet -->
+  <section id="settings" class="sheet" hidden>
+    <div class="sheet-head"><b>SETTINGS</b><button id="close-settings" class="icon" aria-label="Close">✕</button></div>
+    <div class="sheet-body">
+      <h4>AI</h4>
+      <label>Model<select id="s-model"></select></label>
+      <label>Thinking effort<select id="s-effort"></select></label>
+      <label class="row"><input id="s-web" type="checkbox"> Search the web when needed</label>
+      <label class="row"><input id="s-speak" type="checkbox"> Read typed answers aloud</label>
+      <h4>VOICE</h4>
+      <label>Voice model<select id="s-vmodel"></select></label>
+      <label>Voice<select id="s-vname"></select></label>
+      <h4>SPENDING LIMITS <small>estimates; AI pauses at 100%</small></h4>
+      <label>Daily ($, 0 = off)<input id="s-capd" type="number" min="0" step="0.5" inputmode="decimal"></label>
+      <label>Monthly ($, 0 = off)<input id="s-capm" type="number" min="0" step="1" inputmode="decimal"></label>
+      <p id="s-spend" class="fine"></p>
+      <h4>REMINDERS</h4>
+      <div id="s-rem"></div>
+      <button id="s-notify">Turn on notifications</button>
+      <h4>MEMORY <small>notes JARVIS keeps about you</small></h4>
+      <label>Memory<select id="s-memmode"><option value="auto">Auto: JARVIS may note useful things</option><option value="ask">Only when I ask</option><option value="off">Off</option></select></label>
+      <div id="s-notes"></div>
+      <h4>CHARACTER</h4>
+      <label>Persona (who JARVIS is)<textarea id="s-persona" rows="7"></textarea></label>
+      <label>Voice and manner<textarea id="s-voice" rows="4"></textarea></label>
+      <button id="s-save" class="primary">Save</button>
+      <h4>SECURITY</h4>
+      <button id="s-test">Test the OpenAI key</button>
+      <button id="s-rekey">Change key or PIN</button>
+      <button id="s-lock">Lock now</button>
+      <button id="s-wipe" class="danger">Erase everything on this phone</button>
+      <p class="fine">JARVIS Lite <span id="s-ver"></span>. Your key, memory and reminders stay on this iPhone. Questions and your voice go to OpenAI only while you use them.</p>
+    </div>
+  </section>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
