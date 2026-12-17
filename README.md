@@ -1,1 +1,51 @@
-# jarvis-mobile
+# J.A.R.V.I.S. Lite (iPhone)
+
+Ben's assistant as an iPhone home-screen app. It runs entirely on the phone and talks only to OpenAI: no server,
+no laptop, no extra accounts. Hosted free on GitHub Pages; every merge to `main` publishes a new version.
+
+**Open it:** https://benjaminhamiltoncairns-dotcom.github.io/jarvis-mobile/
+
+## Install on the iPhone (once)
+
+1. Open the link above in **Safari**.
+2. Tap **Share › Add to Home Screen**, then open JARVIS from the home screen (not from Safari).
+3. Paste your OpenAI API key and choose a PIN. Allow the microphone when you first tap the round Talk button.
+
+Updates arrive by themselves: when a new version is published, JARVIS says so; close and reopen it.
+
+## What it does
+
+- **Ask anything** (typed): answers stream in with a card, searching the web when needed. Answers can be read aloud.
+- **Live voice**: tap the round button and talk; tap again to hang up (it also hangs up after 3 quiet minutes).
+- **Offline and free**: maths and unit conversions, timers, reminders, "what do you remember about me".
+- **Reminders** chime while JARVIS is open. Each one has **Add to iPhone Calendar** so it alerts even when JARVIS is closed.
+- **Memory and persona** live on the phone (Settings › Memory / Character).
+- **Spending limits** (daily and monthly, estimates): AI answers pause at 100%; local commands keep working.
+
+## Privacy and security
+
+- The OpenAI key is encrypted on the phone with your PIN (PBKDF2-SHA256 → AES-GCM) and only ever sent to
+  `api.openai.com`. JARVIS locks after 15 minutes in the background; wrong PINs add a growing wait.
+- The page's Content Security Policy only allows connections to OpenAI. Nothing is sent to GitHub or anywhere else.
+- Memory, reminders and spend history stay in the phone's storage for this app. **Settings › Erase everything** removes them.
+- This repo is public and contains code only: never commit keys, notes or personal files.
+
+## Limits (web app on iOS)
+
+- No background listening ("Hey Jarvis"): open the app to talk.
+- Reminders only ring while the app is open; use Add to iPhone Calendar for anything important.
+- Web pages open in Safari instead of in panels.
+- The phone and the laptop JARVIS keep separate memory and settings.
+
+## One-time GitHub setting
+
+Repo **Settings › Pages › Build and deployment › Source: GitHub Actions**. After that, each merge to `main` runs the
+tests and publishes the site.
+
+## Development
+
+```
+npm test                      # unit tests (Node 22)
+node tests/browser-check.mjs  # iPhone-sized end-to-end check with OpenAI mocked (needs Playwright)
+npm run serve                 # http://localhost:8080
+```

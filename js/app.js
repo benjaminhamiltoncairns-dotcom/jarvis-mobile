@@ -1,0 +1,306 @@
+// JARVIS Lite: the phone app. Typed and spoken questions, live voice, offline maths, timers, reminders, memory and
+// spend limits. Everything is kept on this iPhone; OpenAI is the only service it talks to.
+import { Store } from './store.js';
+import { Vault, validPin, looksLikeKey } from './vault.js';
+import { assist, sessionConfig, testKey, OpenAIError } from './openai.js';
+import { REASONING, VOICE, VOICES, EFFORTS, reasoningCost, voiceCost } from './catalog.js';
+import { parse, HELP } from './commands.js';
+import { reminderFromTool, reminderSpeech, whenLabel } from './reminders.js';
+import { parseCalc } from './calc.js';
+import { buildIcs } from './ics.js';
+import { LiveVoice } from './voice.js';
+
+export const VERSION = '0.1.0';
+const $ = (s) => document.querySelector(s);
+const store = new Store(), vault = new Vault();
+const usd = (n) => '$' + (n || 0).toFixed(n >= 10 ? 2 : n >= 0.01 ? 2 : 3);
+
+// ------------------------------------------------------------------ screens
+function show(id) { for (const s of ['setup', 'lock', 'app']) $('#' + s).hidden = s !== id; }
+function start() {
+  $('#s-ver').textContent = VERSION;
+  if (!vault.hasKey) show('setup'); else if (!vault.unlocked) { show('lock'); setTimeout(() => $('#lk-pin').focus(), 300); } else { show('app'); refresh(); }
+}
+
+$('#su-go').addEventListener('click', async () => {
+  const key = $('#su-key').value.trim(), pin = $('#su-pin').value, pin2 = $('#su-pin2').value, msg = $('#su-msg');
+  msg.className = 'msg';
+  if (!looksLikeKey(key)) return (msg.textContent = "That doesn't look like an OpenAI key (it starts with sk-).");
+  if (!validPin(pin)) return (msg.textContent = 'Choose a PIN of 4 to 12 digits.');
+  if (pin !== pin2) return (msg.textContent = "The two PINs don't match.");
+  msg.textContent = 'Checking the key with OpenAI…'; msg.className = 'msg ok';
+  try { await testKey(key); } catch (e) { msg.className = 'msg'; return (msg.textContent = e.message); }
+  await vault.save(key, pin);
+  $('#su-key').value = $('#su-pin').value = $('#su-pin2').value = '';
+  show('app'); refresh();
+  if (!store.history.length) greet();
+});
+
+async function unlock() {
+  const msg = $('#lk-msg'); msg.textContent = '';
+  try { await vault.unlock($('#lk-pin').value); $('#lk-pin').value = ''; show('app'); refresh(); checkReminders(true); }
+  catch (e) { msg.textContent = e.message; $('#lk-pin').value = ''; }
+}
+$('#lk-go').addEventListener('click', unlock);
+$('#lk-pin').addEventListener('keydown', (e) => { if (e.key === 'Enter') unlock(); });
+$('#lk-forgot').addEventListener('click', () => { if (confirm('Enter your OpenAI key again and choose a new PIN? Your memory and reminders are kept.')) { vault.remove(); show('setup'); } });
+
+// Lock after 15 minutes in the background.
+let hiddenAt = 0;
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) hiddenAt = Date.now();
+  else { if (vault.unlocked && hiddenAt && Date.now() - hiddenAt > 15 * 60000) { lockNow(); return; } checkReminders(true); }
+});
+function lockNow() { voice.disconnect(); vault.lock(); start(); }
+
+// ------------------------------------------------------------------ feed
+const feed = $('#feed');
+function add(kind, html) {
+  const el = document.createElement('div'); el.className = 'm ' + kind; el.innerHTML = html;
+  feed.append(el); feed.scrollTop = feed.scrollHeight; return el;
+}
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+function cardHtml(c, steps = '') {
+  if (!c) return steps ? `<div class="card"><div class="steps">${esc(steps)}</div></div>` : '';
+  let body = '', inList = false;
+  for (const line of String(c.body || '').split('\n')) {
+    const l = line.trim();
+    if (/^[-•]\s+/.test(l)) { if (!inList) { body += '<ul>'; inList = true; } body += `<li>${esc(l.replace(/^[-•]\s+/, ''))}</li>`; continue; }
+    if (inList) { body += '</ul>'; inList = false; }
+    if (l) body += `<p>${esc(l)}</p>`;
+  }
+  if (inList) body += '</ul>';
+  return `<div class="card">${steps ? `<div class="steps">${esc(steps)}</div>` : ''}<h3>${esc(c.title)}</h3>${body}</div>`;
+}
+const linksHtml = (links) => links?.length ? `<div class="links">${links.map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.title)}</a>`).join('')}</div>` : '';
+const jarvis = (say, extra = '') => add('jarvis', `<div class="who">J.A.R.V.I.S.</div>${say ? `<div>${esc(say)}</div>` : ''}${extra}`);
+function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), 3500); }
+function status(t, cls = '') { const s = $('#status'); s.textContent = t; s.className = 'pill ' + cls; }
+
+function greet() {
+  const h = new Date().getHours(), part = h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening';
+  jarvis(`Good ${part}, sir. Ask me anything, or tap the round button to talk.`);
+}
+
+// ------------------------------------------------------------------ speaking typed answers (on-device voice)
+function speak(text) {
+  if (!store.settings.speak_answers || !text || voice.connected || !('speechSynthesis' in window)) return;
+  speechSynthesis.cancel();
+  const u = new SpeechSynthesisUtterance(text), vs = speechSynthesis.getVoices();
+  u.voice = vs.find((v) => /en-GB/i.test(v.lang) && /Daniel|Arthur|Oliver|Male/i.test(v.name)) || vs.find((v) => /en-GB/i.test(v.lang)) || null;
+  u.lang = 'en-GB'; u.rate = 1.02;
+  speechSynthesis.speak(u);
+}
+
+// ------------------------------------------------------------------ asking
+let busy = false;
+$('#ask').addEventListener('submit', (e) => { e.preventDefault(); const t = $('#q').value.trim(); if (!t) return; $('#q').value = ''; handle(t); });
+
+async function handle(text) {
+  add('you', esc(text));
+  const c = parse(text);
+  if (c) return local(c);
+  if (voice.connected) { voice.sendText(text); return; }
+  await askAI(text);
+}
+
+function spendGate() {
+  const st = store.cap();
+  if (st.level === 'over') { jarvis(`Your ${st.per} AI spending limit of ${usd(st.cap)} is reached (${usd(st.spent)}), so I've paused AI answers. Maths, timers and reminders still work. Change the limit in Settings.`); return false; }
+  return true;
+}
+
+async function askAI(text) {
+  if (busy) return toast('One moment, still thinking about the last one.');
+  if (!spendGate()) return;
+  busy = true; $('#ring').classList.add('busy'); status('THINKING');
+  const el = jarvis('', cardHtml(null, 'THINKING…'));
+  const s = store.settings;
+  try {
+    const { reply, meta } = await assist({ key: vault.key, settings: s, persona: store.persona, memory: store.memoryText(), history: store.history, utterance: text,
+      onProgress: (step, extra) => {
+        const label = { thinking: 'THINKING…', searching: 'SEARCHING THE WEB…', writing: 'WRITING…' }[step] || '';
+        status(label.replace('…', ''));
+        el.innerHTML = `<div class="who">J.A.R.V.I.S.</div>${cardHtml(extra?.card || null, label)}`; feed.scrollTop = feed.scrollHeight;
+      } });
+    el.innerHTML = `<div class="who">J.A.R.V.I.S.</div>${reply.say ? `<div>${esc(reply.say)}</div>` : ''}${cardHtml(reply.card)}${linksHtml(reply.links)}`;
+    feed.scrollTop = feed.scrollHeight;
+    for (const m of reply.memory) applyMemory(m.op, m.text);
+    store.pushHistory('user', text); store.pushHistory('assistant', reply.say + (reply.card ? `\n${reply.card.title}: ${reply.card.body}` : ''));
+    store.addSpend(reasoningCost(s.model, meta.usage) || 0);
+    speak(reply.say);
+  } catch (e) {
+    el.className = 'm err'; el.textContent = e instanceof OpenAIError ? e.message : `Something went wrong: ${e.message}`;
+  } finally { busy = false; $('#ring').classList.remove('busy'); status(voice.connected ? 'LIVE' : 'READY', voice.connected ? 'live' : ''); refresh(); }
+}
+
+function applyMemory(op, text) {
+  try {
+    if (op === 'remember') { const r = store.remember(text); if (r.saved) add('sys', `Noted: ${esc(r.note)}`); }
+    else { const gone = store.forget(text); if (gone.length) add('sys', `Forgotten: ${esc(gone.join('; '))}`); }
+  } catch (e) { add('sys', esc(e.message)); }
+}
+
+// ------------------------------------------------------------------ local commands
+function addReminder(r) {
+  const saved = store.addReminder(r);
+  const blob = new Blob([buildIcs(saved)], { type: 'text/calendar' });
+  const url = URL.createObjectURL(blob);
+  return { saved, link: `<a class="cal" href="${url}" download="jarvis-reminder.ics">＋ Add to iPhone Calendar (alerts even when JARVIS is closed)</a>` };
+}
+function local(c) {
+  const say = (t, extra = '') => { jarvis(t, extra); speak(t); };
+  switch (c.type) {
+    case 'help': return jarvis('Here is what I can do.', cardHtml({ title: 'Commands', body: HELP.map((h) => '- ' + h).join('\n') }));
+    case 'stop': window.speechSynthesis?.cancel(); voice.interrupt(); voice.disconnect('Hung up'); return;
+    case 'clear_chat': store.clearHistory(); feed.innerHTML = ''; return greet();
+    case 'lock': return lockNow();
+    case 'calc': return say(c.text);
+    case 'remind': {
+      const { saved, link } = addReminder(c);
+      refresh();
+      return say(c.timer ? `Timer set: ${c.timer.n} ${c.timer.unit}${c.timer.n === 1 ? '' : 's'}.` : `I'll remind you ${saved.text.startsWith('to ') ? '' : 'about '}${saved.text} at ${whenLabel(saved.due)}${saved.lead ? `, ${saved.lead} minutes before` : ''}.`,
+        c.timer ? '' : `${link}<div class="fine">Keep JARVIS open for the chime, or add it to your calendar.</div>`);
+    }
+    case 'reminders': {
+      const rs = store.reminders;
+      return rs.length ? say(`You have ${rs.length} reminder${rs.length === 1 ? '' : 's'}.`, cardHtml({ title: 'Reminders', body: rs.map((r) => `- ${r.text}: ${whenLabel(r.due)}`).join('\n') })) : say('No reminders set.');
+    }
+    case 'cancel_reminder': { const gone = store.cancelReminders(c.about); refresh(); return say(gone.length ? `Cancelled ${gone.length} reminder${gone.length === 1 ? '' : 's'}.` : 'I couldn’t find that reminder.'); }
+    case 'recall': { const n = store.notes; return n.length ? say(`I have ${n.length} note${n.length === 1 ? '' : 's'} about you.`, cardHtml({ title: 'Notes about Ben', body: n.map((x) => '- ' + x.text).join('\n') })) : say('I have no notes about you yet.'); }
+    case 'remember': try { const r = store.remember(c.note); return say(r.saved ? 'Noted.' : 'I already have that.'); } catch (e) { return say(e.message); }
+    case 'forget': { const g = store.forget(c.about); return say(g.length ? `Forgotten ${g.length} note${g.length === 1 ? '' : 's'}.` : 'I had nothing about that.'); }
+    case 'spend': { const sp = store.spend(); return say(`About ${usd(sp.today)} today and ${usd(sp.month)} this month, by my estimate.`); }
+    case 'spend_cap': {
+      const patch = c.per === 'both' ? { cap_daily: 0, cap_monthly: 0 } : { [c.per === 'daily' ? 'cap_daily' : 'cap_monthly']: c.value };
+      store.setSettings(patch); refresh();
+      return say(c.value ? `${c.per === 'daily' ? 'Daily' : 'Monthly'} limit set to ${usd(c.value)}.` : 'Spending limits removed.');
+    }
+    default: return askAI(c.raw || '');
+  }
+}
+
+// ------------------------------------------------------------------ reminders (fire while JARVIS is open)
+let audioCtx = null;
+function chime() {
+  try {
+    audioCtx ||= new AudioContext();
+    const t = audioCtx.currentTime;
+    for (const [f, d] of [[880, 0], [1320, 0.18]]) { const o = audioCtx.createOscillator(), g = audioCtx.createGain(); o.frequency.value = f; g.gain.setValueAtTime(0.0001, t + d); g.gain.exponentialRampToValueAtTime(0.3, t + d + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + d + 0.5); o.connect(g).connect(audioCtx.destination); o.start(t + d); o.stop(t + d + 0.55); }
+  } catch { /* no audio */ }
+  navigator.vibrate?.(300);
+}
+function checkReminders(fromBackground = false) {
+  if (!vault.unlocked) return;
+  for (const r of store.takeDue()) {
+    const late = Date.now() - new Date(r.fireAt).getTime() > 90000;
+    const line = reminderSpeech({ ...r, missed: late && fromBackground });
+    chime(); jarvis(line); if (voice.connected) voice.sendText(`[Reminder due now: tell Ben briefly] ${r.text}`); else speak(line);
+    navigator.serviceWorker?.ready.then((reg) => window.Notification?.permission === 'granted' && reg.showNotification('JARVIS', { body: line, tag: r.id })).catch(() => {});
+  }
+  refresh();
+}
+setInterval(() => checkReminders(false), 1000);
+
+// ------------------------------------------------------------------ live voice
+const voice = new LiveVoice({
+  key: () => vault.key,
+  config: () => sessionConfig(store.settings, { persona: store.persona, voice: store.voiceStyle, memory: store.memoryText() }),
+  onState: (st, d) => {
+    const talk = $('#talk');
+    talk.classList.toggle('live', !['off', 'error', 'connecting'].includes(st)); talk.classList.toggle('speaking', st === 'speaking');
+    const label = { connecting: 'CONNECTING', listening: 'LIVE · LISTENING', hearing: 'LIVE · HEARING', thinking: 'LIVE · THINKING', speaking: 'LIVE · SPEAKING', working: 'LIVE · WORKING', off: 'READY', error: 'VOICE ERROR', warn: 'LIVE' }[st] || st.toUpperCase();
+    status(label, st === 'error' ? 'err' : st === 'off' ? '' : 'live');
+    if (st === 'error' || (st === 'off' && d)) add('sys', esc(d || ''));
+    if (st === 'warn' && d) add('sys', esc(d));
+  },
+  onUser: (t, final) => { if (final && t.trim()) add('you', esc(t)); },
+  onJarvis: (t, final) => { if (final && t.trim()) jarvis(t); },
+  onUsage: (u) => { store.addSpend(voiceCost(store.settings.voice_model, u) || 0); refresh(); if (store.cap().level === 'over') { voice.disconnect('Spending limit reached: live voice ended.'); } },
+  onTool: async (name, a) => {
+    if (name === 'deep_think') {
+      if (store.cap().level === 'over') return 'The spending limit is reached; tell Ben AI answers are paused.';
+      const s = store.settings, el = jarvis('', cardHtml(null, 'THINKING…'));
+      try {
+        const { reply, meta } = await assist({ key: vault.key, settings: s, persona: store.persona, memory: store.memoryText(), history: store.history, utterance: a.question || '',
+          onProgress: (step, extra) => { el.innerHTML = `<div class="who">J.A.R.V.I.S.</div>${cardHtml(extra?.card || null, { thinking: 'THINKING…', searching: 'SEARCHING THE WEB…', writing: 'WRITING…' }[step] || '')}`; } });
+        el.innerHTML = `<div class="who">J.A.R.V.I.S.</div>${cardHtml(reply.card)}${linksHtml(reply.links)}`;
+        store.addSpend(reasoningCost(s.model, meta.usage) || 0); refresh();
+        for (const m of reply.memory) applyMemory(m.op, m.text);
+        return `${reply.say}\n${reply.card ? `${reply.card.title}: ${reply.card.body}` : ''}`;
+      } catch (e) { el.className = 'm err'; el.textContent = e.message; return `Error: ${e.message}`; }
+    }
+    if (name === 'set_reminder') {
+      const r = reminderFromTool(a); if (!r) return 'Could not understand that time.';
+      const { saved, link } = addReminder(r); jarvis(`Reminder set: ${saved.text}, ${whenLabel(saved.due)}.`, link); refresh();
+      return `Reminder set for ${whenLabel(saved.due)}.`;
+    }
+    if (name === 'calculate') { const c = parseCalc(String(a.expression || '').toLowerCase()); return c ? c.text : 'I could not work that out exactly.'; }
+    if (name === 'remember') { try { const r = store.remember(a.note); add('sys', `Noted: ${esc(r.note)}`); return 'Saved.'; } catch (e) { return e.message; } }
+    if (name === 'forget') { const g = store.forget(a.about); return g.length ? `Removed ${g.length} note(s).` : 'Nothing matched.'; }
+    return 'Unknown tool.';
+  },
+});
+$('#talk').addEventListener('click', async () => {
+  window.speechSynthesis?.cancel();
+  if (voice.connected) { voice.disconnect('Hung up'); return; }
+  if (!spendGate()) return;
+  try { await voice.connect(); } catch { /* reported via onState */ }
+});
+
+// ------------------------------------------------------------------ header, next reminder, settings
+function refresh() {
+  const sp = store.spend(), cap = store.cap(), chip = $('#spend');
+  chip.textContent = usd(sp.today) + (cap.per ? ` / ${usd(cap.cap)}` : '');
+  chip.className = 'chip ' + (cap.level === 'over' ? 'over' : cap.level === 'warn' ? 'warn' : '');
+  const next = store.reminders[0], nx = $('#next');
+  if (next) { nx.hidden = false; nx.textContent = `NEXT: ${next.text} · ${whenLabel(next.due)}`; } else nx.hidden = true;
+}
+$('#spend').addEventListener('click', () => local({ type: 'spend' }));
+
+const opt = (list, val) => list.map((o) => `<option value="${esc(o.id ?? o)}"${(o.id ?? o) === val ? ' selected' : ''}>${esc(o.label ? `${o.label} (${o.tier})` : o)}</option>`).join('');
+function renderSettings() {
+  const s = store.settings;
+  $('#s-model').innerHTML = opt(REASONING, s.model); $('#s-effort').innerHTML = opt(EFFORTS, s.effort);
+  $('#s-vmodel').innerHTML = opt(VOICE, s.voice_model); $('#s-vname').innerHTML = opt(VOICES, s.voice_name);
+  $('#s-web').checked = s.web_search; $('#s-speak').checked = s.speak_answers;
+  $('#s-capd').value = s.cap_daily; $('#s-capm').value = s.cap_monthly; $('#s-memmode').value = s.memory_mode;
+  const sp = store.spend(); $('#s-spend').textContent = `Estimated: ${usd(sp.today)} today, ${usd(sp.month)} this month. Your OpenAI usage page is the authority.`;
+  $('#s-persona').value = store.persona; $('#s-voice').value = store.voiceStyle;
+  $('#s-notes').innerHTML = store.notes.map((n, i) => `<div class="item"><span>${esc(n.text)}</span><button data-note="${i}">Delete</button></div>`).join('') || '<p class="fine">No notes yet.</p>';
+  $('#s-rem').innerHTML = store.reminders.map((r) => `<div class="item"><span>${esc(r.text)} · ${esc(whenLabel(r.due))}</span><button data-rem="${esc(r.id)}">Cancel</button></div>`).join('') || '<p class="fine">No reminders.</p>';
+}
+$('#open-settings').addEventListener('click', () => { renderSettings(); $('#settings').hidden = false; });
+$('#close-settings').addEventListener('click', () => { $('#settings').hidden = true; refresh(); });
+for (const id of ['#s-model', '#s-effort', '#s-vmodel', '#s-vname', '#s-web', '#s-speak', '#s-capd', '#s-capm', '#s-memmode']) {
+  $(id).addEventListener('change', () => {
+    store.setSettings({ model: $('#s-model').value, effort: $('#s-effort').value, voice_model: $('#s-vmodel').value, voice_name: $('#s-vname').value,
+      web_search: $('#s-web').checked, speak_answers: $('#s-speak').checked, cap_daily: $('#s-capd').value, cap_monthly: $('#s-capm').value, memory_mode: $('#s-memmode').value });
+    toast(voice.connected ? 'Saved. Voice changes apply next time you tap Talk.' : 'Saved.'); refresh();
+  });
+}
+$('#s-save').addEventListener('click', () => { store.persona = $('#s-persona').value; store.voiceStyle = $('#s-voice').value; toast('Character saved.'); });
+$('#settings').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.note) { store.removeNote(Number(b.dataset.note)); renderSettings(); }
+  if (b.dataset.rem) { store._set('reminders', store.reminders.filter((r) => r.id !== b.dataset.rem)); renderSettings(); refresh(); }
+});
+$('#s-notify').addEventListener('click', async () => {
+  if (!window.Notification) return toast('Notifications need JARVIS on your home screen (Share › Add to Home Screen).');
+  const p = await Notification.requestPermission(); toast(p === 'granted' ? 'Notifications on: reminders show while JARVIS is open in the background.' : 'Notifications are off.');
+});
+$('#s-test').addEventListener('click', async () => { try { await testKey(vault.key); toast('The key works.'); } catch (e) { toast(e.message); } });
+$('#s-rekey').addEventListener('click', () => { if (confirm('Enter the key again and choose a new PIN?')) { voice.disconnect(); vault.remove(); $('#settings').hidden = true; start(); } });
+$('#s-lock').addEventListener('click', () => { $('#settings').hidden = true; lockNow(); });
+$('#s-wipe').addEventListener('click', () => {
+  if (!confirm('Erase your key, memory, reminders, settings and spend history from this phone? This cannot be undone.')) return;
+  voice.disconnect(); store.wipe(); vault.remove(); feed.innerHTML = ''; $('#settings').hidden = true; start();
+});
+
+// ------------------------------------------------------------------ offline start
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').then((reg) => {
+    reg.addEventListener('updatefound', () => { const w = reg.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) toast('A new version is ready: close and reopen JARVIS.'); }); });
+  }).catch(() => {});
+}
+start();
