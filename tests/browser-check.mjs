@@ -24,10 +24,10 @@ const sse = [{ type: 'response.created' }, { type: 'response.web_search_call.in_
   { type: 'response.completed', response: { output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify(answer) }] }], usage: { input_tokens: 2000, output_tokens: 300 } } }]
   .map((e) => `data: ${JSON.stringify(e)}\n\n`).join('');
 
-async function run(name, browserType, ctxOpts) {
+async function run(name, browserType, ctxOpts, { sw = true } = {}) {
   let browser;
   try { browser = await browserType.launch(); } catch (e) { console.log(`SKIP ${name}: ${e.message.split('\n')[0]}`); return null; }
-  const ctx = await browser.newContext({ ...ctxOpts, serviceWorkers: 'allow' });
+  const ctx = await browser.newContext({ ...ctxOpts, serviceWorkers: sw ? 'allow' : 'block' }); // WebKit: Playwright can't mock requests that pass a service worker
   const page = await ctx.newPage();
   const problems = [], seenKeys = [];
   page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
@@ -67,14 +67,14 @@ async function run(name, browserType, ctxOpts) {
   r.offlineCache = await page.evaluate(async () => { await navigator.serviceWorker?.ready; const keys = await caches.keys(); const c = keys[0] && await caches.open(keys[0]); return c ? (await c.keys()).length : 0; }).catch(() => 0);
   await page.screenshot({ path: `/tmp/jarvis-lite-${name}.png` });
   await browser.close();
-  const ok = r.setupShown && r.keyNotPlain && r.calc && r.ai && r.keySentOnlyToOpenAI && r.timerSet && r.timerFired && r.reminder && r.settings && r.locked && r.wrongPin && r.unlocked && r.offlineCache >= 10 && !problems.length;
+  const ok = r.setupShown && r.keyNotPlain && r.calc && r.ai && r.keySentOnlyToOpenAI && r.timerSet && r.timerFired && r.reminder && r.settings && r.locked && r.wrongPin && r.unlocked && (!sw || r.offlineCache >= 10) && !problems.length;
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${JSON.stringify(r)}${problems.length ? ' problems=' + JSON.stringify(problems) : ''}`);
   return ok;
 }
 
 const iphone = devices['iPhone 15'] || devices['iPhone 14'];
 const results = [];
-results.push(await run('webkit-iphone', webkit, iphone));
+results.push(await run('webkit-iphone', webkit, iphone, { sw: false }));
 const { defaultBrowserType, ...asChromium } = iphone; // same size and touch, in Chromium
 results.push(await run('chromium-iphone-size', chromium, asChromium));
 server.close();
