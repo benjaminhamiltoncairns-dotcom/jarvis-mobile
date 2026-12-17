@@ -19,6 +19,8 @@ Updates arrive by themselves: when a new version is published, JARVIS says so; c
   after 3 quiet minutes). It changes colour with its state (cyan ready, green listening, amber thinking) and pulses
   with your voice and its own. Cards, pictures, music and reminders open as panels over it ("close the panels").
 - **Typing** is still there behind the keyboard button; answers are spoken, with a panel when there's something to see.
+- **Web search**: answers search the web when needed (Settings › Search the web). "Search for …" also opens a panel of
+  results to tap (the pages OpenAI's web search cited).
 - **Pictures**: "show me a picture of …" makes an AI-generated picture (OpenAI image model, about a cent).
 - **Offline and free**: maths and unit conversions, timers, reminders, "what do you remember about me".
 - **Reminders** chime while JARVIS is open. Each one has **Add to iPhone Calendar** so it alerts even when JARVIS is closed.

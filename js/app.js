@@ -13,8 +13,9 @@ import { sortFiles, memoryFile } from './laptop.js';
 import { findVideo, youtubeSearchUrl } from './music.js';
 import { Core, audioMeter } from './core.js';
 import { generateImage, IMAGE_COST } from './images.js';
+import { searchWeb } from './search.js';
 
-export const VERSION = '0.4.0';
+export const VERSION = '0.5.0';
 const $ = (s) => document.querySelector(s);
 const store = new Store(), vault = new Vault();
 const usd = (n) => '$' + (n || 0).toFixed(n >= 10 ? 2 : n >= 0.01 ? 2 : 3);
@@ -194,6 +195,7 @@ function local(c) {
     }
     case 'play': { playMusic(c.query); return; }
     case 'image': { showImage(c.description); return; }
+    case 'search': { showSearch(c.query); return; }
     case 'close_panels': return closePanels();
     default: return askAI(c.raw || '');
   }
@@ -263,6 +265,22 @@ async function showImage(desc) {
   finally { if (!voice.connected && !busy) status('TAP TO TALK'); }
 }
 
+// ------------------------------------------------------------------ web results panel
+async function showSearch(query) {
+  if (store.cap().level === 'over') { toast('Spending limit reached: web search is paused.'); return 'The spending limit is reached; tell Ben search is paused.'; }
+  const body = openPanel(`<div class="card"><div class="steps">SEARCHING THE WEB FOR ${esc(query.toUpperCase())}…</div></div>`);
+  if (!voice.connected) status('SEARCHING THE WEB', 'thinking');
+  const s = store.settings;
+  try {
+    const { results, usage } = await searchWeb({ key: vault.key, model: s.model, query });
+    store.addSpend(reasoningCost(s.model, usage) || 0); refresh();
+    if (!results.length) { body.innerHTML = `<p class="fine">No results came back for ${esc(query)}.</p>`; return 'No results came back.'; }
+    body.innerHTML = `<div class="card"><h3>${esc(query)}</h3></div><ol class="results">${results.map((x) => `<li><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a><span>${esc(x.host)}</span></li>`).join('')}</ol>`;
+    return `${results.length} results are on screen: ${results.slice(0, 3).map((x) => x.title).join('; ')}.`;
+  } catch (e) { body.innerHTML = `<p class="fine">${esc(e.message)}</p>`; return `Error: ${e.message}`; }
+  finally { if (!voice.connected && !busy) status('TAP TO TALK'); }
+}
+
 // ------------------------------------------------------------------ live voice
 const voice = new LiveVoice({
   key: () => vault.key,
@@ -295,6 +313,7 @@ const voice = new LiveVoice({
     }
     if (name === 'play_music') { const q = String(a.query || '').trim().slice(0, 120); if (!q) return 'What should I play?'; playMusic(q, { quiet: true }); return `A Play button for ${q} is on screen. Tell Ben to tap it.`; }
     if (name === 'show_image') { const d = String(a.description || '').trim().slice(0, 300); if (!d) return 'What should the picture show?'; return showImage(d); }
+    if (name === 'show_search_results') { const q = String(a.query || '').trim().slice(0, 200); return q ? showSearch(q) : 'What should I search for?'; }
     if (name === 'close_panels') { closePanels(); return 'Panels closed.'; }
     if (name === 'calculate') { const c = parseCalc(String(a.expression || '').toLowerCase()); return c ? c.text : 'I could not work that out exactly.'; }
     if (name === 'remember') { try { const r = store.remember(a.note); toast(`Noted: ${r.note}`); return 'Saved.'; } catch (e) { return e.message; } }

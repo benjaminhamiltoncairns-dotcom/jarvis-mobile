@@ -81,3 +81,7 @@ header .brand{flex:1;opacity:.85}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 label.filebtn{display:block;text-align:center;background:var(--panel);border:1px solid var(--cyan);border-radius:12px;padding:12px 14px;color:var(--text);cursor:pointer}
 label.filebtn input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
+.results{margin:8px 0 0;padding-left:20px}
+.results li{margin:8px 0}
+.results a{color:var(--cyan2);text-decoration:none;font-weight:600}
+.results span{display:block;color:var(--muted);font-size:12px}

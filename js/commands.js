@@ -3,6 +3,7 @@
 import { parseCalc } from './calc.js';
 import { parseReminder, parseTimer, parseReminderCommand } from './reminders.js';
 import { parsePlay } from './music.js';
+import { parseSearch } from './search.js';
 
 export function clean(text) {
   let t = String(text || '').toLowerCase().trim();
@@ -21,6 +22,7 @@ export const HELP = [
   'REMINDERS: "remind me to call mum at 6", "what are my reminders", "cancel the mum reminder".',
   'MEMORY: "remember that I …", "what do you remember about me", "forget …".',
   'PICTURES: "show me a picture of a red panda" (AI-generated, about a cent). "Close the panels" tidies up.',
+  'SEARCH: "search for electric cars under 30k" opens a panel of web results to tap.',
   'MUSIC: "play Mr Brightside", "put on some jazz" (opens it on YouTube).',
   'SPEND: "how much have I spent", "set a daily limit of 2 dollars".',
   '"Clear the chat" starts a fresh conversation. "Lock" locks JARVIS.',
@@ -41,7 +43,7 @@ export function parse(raw, now = new Date()) {
   if (m && !/^(?:me|it)$/.test(m[1])) { const i = String(raw).toLowerCase().indexOf(m[1]); return { type: 'remember', note: i >= 0 ? String(raw).trim().slice(i, i + m[1].length) : m[1] }; }
   m = t.match(/^forget (?:that |about |the note about |what i said about )?(.{3,120})$/);
   if (m && !/^(?:it|that|about it|this)$/.test(m[1])) return { type: 'forget', about: m[1] };
-  { const p = parsePlay(t); if (p) return p; }
+  { const p = parsePlay(t) || parseSearch(t); if (p) return p; }
   let im = t.match(/^(?:show me|draw|create|make|generate|give me)(?: me)? (?:an? |the )?(?:image|picture|photo|drawing|illustration) of (.{2,200})$/);
   if (im) return { type: 'image', description: im[1] };
   if (/^(?:close|hide|clear) (?:the |all )?(?:panels?|cards?|windows?|overlays?)$|^close (?:it|that|this)$/.test(t)) return { type: 'close_panels' };
