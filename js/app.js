@@ -15,7 +15,7 @@ import { Core, audioMeter } from './core.js';
 import { generateImage, IMAGE_COST } from './images.js';
 import { searchWeb } from './search.js';
 
-export const VERSION = '0.5.0';
+export const VERSION = '0.5.1';
 const $ = (s) => document.querySelector(s);
 const store = new Store(), vault = new Vault();
 const usd = (n) => '$' + (n || 0).toFixed(n >= 10 ? 2 : n >= 0.01 ? 2 : 3);
@@ -409,8 +409,14 @@ $('#s-wipe').addEventListener('click', () => {
 
 // ------------------------------------------------------------------ offline start
 if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.register('sw.js').then((reg) => {
-    reg.addEventListener('updatefound', () => { const w = reg.installing; w?.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) toast('A new version is ready: close and reopen JARVIS.'); }); });
-  }).catch(() => {});
+  // A new version takes over at once (skipWaiting + claim in sw.js); reload once so every file on screen is from it.
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (!hadController || reloaded) return;
+    const idle = !$('#lock').hidden && !$('#lk-pin').value; // nothing typed yet: safe to reload now
+    if (idle) { reloaded = true; location.reload(); } else toast('JARVIS has been updated: close and reopen it to see the new version.');
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then((reg) => reg.update()).catch(() => {});
 }
 start();

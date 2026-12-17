@@ -8,6 +8,15 @@ test('version is the same in package.json, app.js and sw.js', () => {
   const app = fs.readFileSync('js/app.js', 'utf8').match(/export const VERSION = '([^']+)'/)[1];
   const sw = fs.readFileSync('sw.js', 'utf8').match(/const VERSION = '([^']+)'/)[1];
   assert.equal(app, pkg); assert.equal(sw, pkg);
+  // index.html asks for this version's stylesheet and script, so a phone never pairs new HTML with old CSS or JS.
+  const html = fs.readFileSync('index.html', 'utf8');
+  assert.ok(html.includes(`href="css/app.css?v=${pkg}"`), 'index.html must load css/app.css?v=' + pkg);
+  assert.ok(html.includes(`src="js/app.js?v=${pkg}"`), 'index.html must load js/app.js?v=' + pkg);
+});
+
+test('the service worker skips the HTTP cache, so updates arrive whole', () => {
+  const sw = fs.readFileSync('sw.js', 'utf8');
+  assert.ok(/cache: 'reload'/.test(sw) && /cache: 'no-cache'/.test(sw));
 });
 
 test('every file the app loads is in the offline cache list, and no secrets are in the repo', () => {
