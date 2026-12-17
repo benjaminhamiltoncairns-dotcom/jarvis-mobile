@@ -15,3 +15,10 @@ test('every file the app loads is in the offline cache list, and no secrets are 
   for (const f of fs.readdirSync('js')) assert.ok(sw.includes(`'js/${f}'`), `sw.js is missing js/${f}`);
   for (const f of ['index.html', 'sw.js', ...fs.readdirSync('js').map((f) => 'js/' + f)]) assert.ok(!/sk-(?:proj-)?[A-Za-z0-9]{30,}/.test(fs.readFileSync(f, 'utf8')), `${f} contains something that looks like a key`);
 });
+
+test('the app never adds inline styles (the CSP forbids them)', () => {
+  for (const f of ['index.html', ...fs.readdirSync('js').map((f) => 'js/' + f)]) {
+    const src = fs.readFileSync(f, 'utf8');
+    assert.ok(!/<style|style="|\.style\.|createElement\(['"]style/.test(src), `${f} uses an inline style`);
+  }
+});

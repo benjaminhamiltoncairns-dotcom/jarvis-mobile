@@ -31,7 +31,10 @@ async function run(name, browserType, ctxOpts, { sw = true } = {}) {
   const page = await ctx.newPage();
   const problems = [], seenKeys = [];
   page.on('pageerror', (e) => problems.push('pageerror: ' + e.message));
-  page.on('console', (m) => { if (m.type() === 'error') problems.push('console: ' + m.text()); });
+  // Playwright's own injected helper (its highlight pane) adds a <style> element that our CSP blocks in WebKit. The app
+  // itself never creates <style> or style="" (tests/version.test.mjs checks), so only that message is ignored.
+  const harness = /^Refused to apply a stylesheet because its hash, its nonce, or 'unsafe-inline'/;
+  page.on('console', (m) => { if (m.type() === 'error' && !harness.test(m.text())) problems.push('console: ' + m.text()); });
   await ctx.route('https://api.openai.com/**', async (route) => {
     const req = route.request();
     const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
