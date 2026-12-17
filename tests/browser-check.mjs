@@ -61,7 +61,7 @@ async function run(name, browserType, ctxOpts, { sw = true } = {}) {
   }
   r.keyNotPlain = await page.evaluate((k) => !Object.values(localStorage).some((v) => v.includes(k)), FAKE_KEY);
   await page.evaluate(() => localStorage.setItem('jarvis.settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('jarvis.settings') || '{}'), speak_answers: false })));
-  r.noTranscript = !(await page.$('#feed')) && (await page.textContent('#state')) === 'TAP TO TALK';
+  r.noTranscript = !(await page.$('#feed')) && /^(TAP TO TALK|SPEAKING)$/.test(await page.textContent('#state')); // WebKit may still be speaking the greeting
   r.coreDrawn = await page.evaluate(() => { const c = document.querySelector('#core'), g = c.getContext('2d'), d = g.getImageData(c.width / 2 - 40, c.height * 0.46 - 40, 80, 80).data; let lit = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 2] > 60) lit++; return lit > 50; });
   await ask('what is 12 times 7'); r.calc = await feedHas(/12 times 7 is 84/);
   await ask('what is the capital of France'); r.ai = await page.waitForSelector('#panels .card h3 >> text=Capital of France', { timeout: 8000 }).then(() => true, () => false) && await page.evaluate(() => document.querySelector('#app').classList.contains('docked'));
