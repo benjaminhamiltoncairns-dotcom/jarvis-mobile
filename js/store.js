@@ -1,4 +1,4 @@
-// Everything JARVIS keeps on the phone: settings, persona, memory notes, reminders and the spend ledger.
+// Everything JARVIS keeps on the phone: settings, persona, memory notes, laptop background files, reminders and the spend ledger.
 // Saved in this browser's storage on the iPhone only (nothing is sent to GitHub). The OpenAI key is separate and
 // encrypted: see vault.js. Storage is injectable so the logic is tested in Node.
 
@@ -82,6 +82,24 @@ export class Store {
   }
   removeNote(i) { const n = this.notes; n.splice(i, 1); this._set('notes', n); }
   memoryText() { return this.notes.map((n) => `- ${n.date}: ${n.text}`).join('\n'); }
+  /** Add notes brought over from the laptop, skipping duplicates and anything unsafe. Returns how many were added. */
+  mergeNotes(list) {
+    let added = 0;
+    for (const n of list || []) { try { if (this.remember(n).saved) added++; } catch (e) { if (/full/.test(e.message)) break; } }
+    return added;
+  }
+
+  // ---- background files from the laptop (e.g. family.txt): [{ name, text }]
+  get refs() { return this._get('refs', []); }
+  setRefs(list) {
+    const byName = new Map(this.refs.map((r) => [r.name.toLowerCase(), r]));
+    for (const r of list || []) byName.set(String(r.name).toLowerCase(), { name: String(r.name).slice(0, 80), text: String(r.text).slice(0, 4000) });
+    let total = 0; const keep = [];
+    for (const r of byName.values()) { if (total + r.text.length > 12000) break; keep.push(r); total += r.text.length; }
+    this._set('refs', keep); return keep;
+  }
+  removeRef(i) { const r = this.refs; r.splice(i, 1); this._set('refs', r); }
+  refsText() { return this.refs.map((r) => `[${r.name}]\n${r.text}`).join('\n\n'); }
 
   // ---- reminders
   get reminders() { return this._get('reminders', []).sort((a, b) => a.fireAt.localeCompare(b.fireAt)); }

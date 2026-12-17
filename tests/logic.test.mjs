@@ -94,3 +94,34 @@ test('voice session config, voice cost and calendar file', () => {
   const ics = buildIcs({ id: 'abc', text: 'call mum, then tea', due: '2026-12-17T18:00:00.000Z', lead: 5 }, NOW);
   assert.match(ics, /DTSTART:20261217T180000Z/); assert.match(ics, /TRIGGER:-PT5M/); assert.match(ics, /SUMMARY:Call mum\\, then tea/); assert.ok(ics.includes('\r\n'));
 });
+
+test('laptop files: sorted into persona, voice, memory and background; secrets never kept', async () => {
+  const { sortFiles, memoryFile, stripComments, holdsSecret } = await import('../js/laptop.js');
+  const got = sortFiles([
+    { name: 'persona.txt', text: '# comment\r\nYou are JARVIS.\r\n' },
+    { name: 'voice.txt', text: 'Calm and measured.' },
+    { name: 'memory.txt', text: '# header\n- Ben likes tea\n* PIN is 1234\n- card 4111 1111 1111 1111' },
+    { name: 'family.txt', text: 'Alex is Ben\'s brother.' },
+    { name: 'Jarvis OpenAI Key.txt', text: FAKE_KEY },
+    { name: 'notes.txt', text: 'my password: hunter2' },
+    { name: 'README - what these files are.txt', text: 'x' },
+    { name: 'photo.jpg', text: '' },
+  ]);
+  assert.equal(got.persona, 'You are JARVIS.');
+  assert.equal(got.voice, 'Calm and measured.');
+  assert.deepEqual(got.notes, ['Ben likes tea']);
+  assert.deepEqual(got.refs, [{ name: 'family.txt', text: "Alex is Ben's brother." }]);
+  assert.deepEqual(got.skipped.map((x) => x.name), ['Jarvis OpenAI Key.txt', 'notes.txt', 'README - what these files are.txt', 'photo.jpg']);
+  assert.equal(holdsSecret('Never ask Ben for a password.'), false); // talking about passwords is fine
+  assert.equal(stripComments('#a\nb', 10), 'b');
+  assert.equal(memoryFile([{ text: 'Ben likes tea' }]), '# JARVIS MEMORY: notes about Ben, one per line. Edit or delete lines freely.\r\n- Ben likes tea\r\n');
+
+  const s = new Store(new Mem(), () => NOW);
+  s.remember('Ben likes tea');
+  assert.equal(s.mergeNotes(['Ben likes tea', 'Ben lives in London']), 1);
+  s.setRefs(got.refs); s.setRefs([{ name: 'FAMILY.txt', text: 'updated' }]);
+  assert.equal(s.refs.length, 1); assert.equal(s.refsText(), '[FAMILY.txt]\nupdated');
+  const prompt = characterSection({ persona: 'p', memory: '', refs: s.refsText() });
+  assert.match(prompt, /BACKGROUND FROM BEN'S FILES[\s\S]*updated/);
+  assert.match(sessionConfig({ voice_model: 'v', voice_name: 'cedar', memory_mode: 'auto' }, { refs: s.refsText() }).instructions, /updated/);
+});

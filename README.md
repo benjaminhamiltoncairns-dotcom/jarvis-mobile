@@ -20,6 +20,11 @@ Updates arrive by themselves: when a new version is published, JARVIS says so; c
 - **Offline and free**: maths and unit conversions, timers, reminders, "what do you remember about me".
 - **Reminders** chime while JARVIS is open. Each one has **Add to iPhone Calendar** so it alerts even when JARVIS is closed.
 - **Memory and persona** live on the phone (Settings › Memory / Character).
+- **Same character as the laptop**: Settings › From your laptop › *Load files from the laptop* reads `persona.txt`,
+  `voice.txt`, `memory.txt` and any other notes (such as a family file) picked in the Files app, e.g. from OneDrive.
+  Memory notes are merged; other files become background JARVIS knows about you. *Save memory.txt for the laptop*
+  gives back a file with the phone's notes to put in `Documents\Jarvis`. Files with key, password or token in their
+  name, or holding a key, password or account number, are skipped.
 - **Spending limits** (daily and monthly, estimates): AI answers pause at 100%; local commands keep working.
 
 ## Privacy and security
@@ -27,7 +32,7 @@ Updates arrive by themselves: when a new version is published, JARVIS says so; c
 - The OpenAI key is encrypted on the phone with your PIN (PBKDF2-SHA256 → AES-GCM) and only ever sent to
   `api.openai.com`. JARVIS locks after 15 minutes in the background; wrong PINs add a growing wait.
 - The page's Content Security Policy only allows connections to OpenAI. Nothing is sent to GitHub or anywhere else.
-- Memory, reminders and spend history stay in the phone's storage for this app. **Settings › Erase everything** removes them.
+- Memory, laptop files, reminders and spend history stay in the phone's storage for this app. **Settings › Erase everything** removes them.
 - This repo is public and contains code only: never commit keys, notes or personal files.
 
 ## Limits (web app on iOS)

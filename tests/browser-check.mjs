@@ -62,6 +62,12 @@ async function run(name, browserType, ctxOpts, { sw = true } = {}) {
   r.timerFired = await feedHas(/Time's up|That's your 5 second timer|5 second timer has finished/, 12000);
   await ask('remind me to call mum at 6'); r.reminder = await feedHas(/remind you/) && await page.isVisible('a.cal');
   await page.click('#open-settings'); r.settings = await page.isVisible('#settings:not([hidden])') && (await page.textContent('#s-rem')).includes('call mum');
+  const txt = (name, body) => ({ name, mimeType: 'text/plain', buffer: Buffer.from(body) });
+  await page.setInputFiles('#s-files', [txt('persona.txt', '# comment\nYou are JARVIS, test persona.'), txt('memory.txt', '- Ben likes tea\n- password: hunter2'),
+    txt('family.txt', 'Test family: Alex (brother).'), txt('Jarvis OpenAI Key.txt', 'not opened')]);
+  r.laptopFiles = await page.waitForFunction(() => /family\.txt/.test(document.querySelector('#s-refs').textContent), null, { timeout: 5000 }).then(() => true, () => false)
+    && (await page.inputValue('#s-persona')) === 'You are JARVIS, test persona.' && (await page.textContent('#s-notes')).includes('Ben likes tea')
+    && !(await page.textContent('#s-notes')).includes('hunter2') && /Skipped Jarvis OpenAI Key\.txt/.test(await page.textContent('#toast'));
   await page.click('#close-settings');
   await ask('lock'); r.locked = await page.isVisible('#lock:not([hidden])');
   await page.fill('#lk-pin', '1111'); await page.click('#lk-go');
@@ -70,7 +76,7 @@ async function run(name, browserType, ctxOpts, { sw = true } = {}) {
   r.offlineCache = !sw ? 0 : await page.evaluate(async () => { await navigator.serviceWorker?.ready; const keys = await caches.keys(); const c = keys[0] && await caches.open(keys[0]); return c ? (await c.keys()).length : 0; }).catch(() => 0);
   await page.screenshot({ path: `/tmp/jarvis-lite-${name}.png`, caret: 'initial' }); // the default injects a <style>, which our CSP rightly refuses
   await browser.close();
-  const ok = r.setupShown && r.keyNotPlain && r.calc && r.ai && r.keySentOnlyToOpenAI && r.timerSet && r.timerFired && r.reminder && r.settings && r.locked && r.wrongPin && r.unlocked && (!sw || r.offlineCache >= 10) && !problems.length;
+  const ok = r.setupShown && r.keyNotPlain && r.calc && r.ai && r.keySentOnlyToOpenAI && r.timerSet && r.timerFired && r.reminder && r.settings && r.laptopFiles && r.locked && r.wrongPin && r.unlocked && (!sw || r.offlineCache >= 10) && !problems.length;
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${JSON.stringify(r)}${problems.length ? ' problems=' + JSON.stringify(problems) : ''}`);
   return ok;
 }

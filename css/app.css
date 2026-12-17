@@ -76,3 +76,5 @@ header .brand{flex:1}
 .item button{width:auto;margin:0;padding:6px 10px;font-size:13px}
 #toast{position:fixed;left:50%;bottom:calc(var(--safe-b) + 90px);transform:translateX(-50%);background:#0f2742;border:1px solid var(--cyan);border-radius:12px;padding:10px 14px;max-width:90vw;z-index:20;font-size:14px}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+label.filebtn{display:block;text-align:center;background:var(--panel);border:1px solid var(--cyan);border-radius:12px;padding:12px 14px;color:var(--text);cursor:pointer}
+label.filebtn input{position:absolute;width:1px;height:1px;opacity:0;pointer-events:none}
