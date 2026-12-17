@@ -11,7 +11,7 @@ no laptop, no extra accounts. Hosted free on GitHub Pages; every merge to `main`
 2. Tap **Share › Add to Home Screen**, then open JARVIS from the home screen (not from Safari).
 3. Paste your OpenAI API key and choose a PIN. Allow the microphone when you first tap the round Talk button.
 
-Updates arrive by themselves: when a new version is published, JARVIS says so; close and reopen it.
+Updates arrive by themselves: JARVIS fetches every file fresh and reloads on the lock screen when a new version arrives (or says so if you are mid-way through something; then close and reopen it).
 
 ## What it does
 
