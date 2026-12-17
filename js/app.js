@@ -9,8 +9,9 @@ import { reminderFromTool, reminderSpeech, whenLabel } from './reminders.js';
 import { parseCalc } from './calc.js';
 import { buildIcs } from './ics.js';
 import { LiveVoice } from './voice.js';
+import { sortFiles, memoryFile } from './laptop.js';
 
-export const VERSION = '0.1.0';
+export const VERSION = '0.2.0';
 const $ = (s) => document.querySelector(s);
 const store = new Store(), vault = new Vault();
 const usd = (n) => '$' + (n || 0).toFixed(n >= 10 ? 2 : n >= 0.01 ? 2 : 3);
@@ -74,7 +75,7 @@ function cardHtml(c, steps = '') {
 }
 const linksHtml = (links) => links?.length ? `<div class="links">${links.map((l) => `<a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">${esc(l.title)}</a>`).join('')}</div>` : '';
 const jarvis = (say, extra = '') => add('jarvis', `<div class="who">J.A.R.V.I.S.</div>${say ? `<div>${esc(say)}</div>` : ''}${extra}`);
-function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), 3500); }
+function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), Math.min(12000, Math.max(3500, t.length * 60))); }
 function status(t, cls = '') { const s = $('#status'); s.textContent = t; s.className = 'pill ' + cls; }
 
 function greet() {
@@ -117,7 +118,7 @@ async function askAI(text) {
   const el = jarvis('', cardHtml(null, 'THINKING…'));
   const s = store.settings;
   try {
-    const { reply, meta } = await assist({ key: vault.key, settings: s, persona: store.persona, memory: store.memoryText(), history: store.history, utterance: text,
+    const { reply, meta } = await assist({ key: vault.key, settings: s, persona: store.persona, memory: store.memoryText(), refs: store.refsText(), history: store.history, utterance: text,
       onProgress: (step, extra) => {
         const label = { thinking: 'THINKING…', searching: 'SEARCHING THE WEB…', writing: 'WRITING…' }[step] || '';
         status(label.replace('…', ''));
@@ -205,7 +206,7 @@ setInterval(() => checkReminders(false), 1000);
 // ------------------------------------------------------------------ live voice
 const voice = new LiveVoice({
   key: () => vault.key,
-  config: () => sessionConfig(store.settings, { persona: store.persona, voice: store.voiceStyle, memory: store.memoryText() }),
+  config: () => sessionConfig(store.settings, { persona: store.persona, voice: store.voiceStyle, memory: store.memoryText(), refs: store.refsText() }),
   onState: (st, d) => {
     const talk = $('#talk');
     talk.classList.toggle('live', !['off', 'error', 'connecting'].includes(st)); talk.classList.toggle('speaking', st === 'speaking');
@@ -222,7 +223,7 @@ const voice = new LiveVoice({
       if (store.cap().level === 'over') return 'The spending limit is reached; tell Ben AI answers are paused.';
       const s = store.settings, el = jarvis('', cardHtml(null, 'THINKING…'));
       try {
-        const { reply, meta } = await assist({ key: vault.key, settings: s, persona: store.persona, memory: store.memoryText(), history: store.history, utterance: a.question || '',
+        const { reply, meta } = await assist({ key: vault.key, settings: s, persona: store.persona, memory: store.memoryText(), refs: store.refsText(), history: store.history, utterance: a.question || '',
           onProgress: (step, extra) => { el.innerHTML = `<div class="who">J.A.R.V.I.S.</div>${cardHtml(extra?.card || null, { thinking: 'THINKING…', searching: 'SEARCHING THE WEB…', writing: 'WRITING…' }[step] || '')}`; } });
         el.innerHTML = `<div class="who">J.A.R.V.I.S.</div>${cardHtml(reply.card)}${linksHtml(reply.links)}`;
         store.addSpend(reasoningCost(s.model, meta.usage) || 0); refresh();
@@ -268,6 +269,7 @@ function renderSettings() {
   const sp = store.spend(); $('#s-spend').textContent = `Estimated: ${usd(sp.today)} today, ${usd(sp.month)} this month. Your OpenAI usage page is the authority.`;
   $('#s-persona').value = store.persona; $('#s-voice').value = store.voiceStyle;
   $('#s-notes').innerHTML = store.notes.map((n, i) => `<div class="item"><span>${esc(n.text)}</span><button data-note="${i}">Delete</button></div>`).join('') || '<p class="fine">No notes yet.</p>';
+  $('#s-refs').innerHTML = store.refs.map((r, i) => `<div class="item"><span>${esc(r.name)} (${r.text.length} characters)</span><button data-ref="${i}">Remove</button></div>`).join('') || '<p class="fine">No background files yet.</p>';
   $('#s-rem').innerHTML = store.reminders.map((r) => `<div class="item"><span>${esc(r.text)} · ${esc(whenLabel(r.due))}</span><button data-rem="${esc(r.id)}">Cancel</button></div>`).join('') || '<p class="fine">No reminders.</p>';
 }
 $('#open-settings').addEventListener('click', () => { renderSettings(); $('#settings').hidden = false; });
@@ -282,8 +284,36 @@ for (const id of ['#s-model', '#s-effort', '#s-vmodel', '#s-vname', '#s-web', '#
 $('#s-save').addEventListener('click', () => { store.persona = $('#s-persona').value; store.voiceStyle = $('#s-voice').value; toast('Character saved.'); });
 $('#settings').addEventListener('click', (e) => {
   const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.ref) { store.removeRef(Number(b.dataset.ref)); renderSettings(); }
   if (b.dataset.note) { store.removeNote(Number(b.dataset.note)); renderSettings(); }
   if (b.dataset.rem) { store._set('reminders', store.reminders.filter((r) => r.id !== b.dataset.rem)); renderSettings(); refresh(); }
+});
+$('#s-files').addEventListener('change', async (e) => {
+  const picked = [...(e.target.files || [])].slice(0, 20);
+  e.target.value = '';
+  if (!picked.length) return;
+  const files = [];
+  for (const f of picked) {
+    if (f.size > 200000) { files.push({ name: f.name, text: '', big: true }); continue; }
+    files.push({ name: f.name, text: await f.text() });
+  }
+  const got = sortFiles(files.filter((f) => !f.big));
+  const done = [];
+  if (got.persona) { store.persona = got.persona; done.push('persona'); }
+  if (got.voice) { store.voiceStyle = got.voice; done.push('voice'); }
+  if (files.some((f) => f.name.toLowerCase().endsWith('memory.txt'))) done.push(`${store.mergeNotes(got.notes)} new memory notes`);
+  if (got.refs.length) { store.setRefs(got.refs); done.push(got.refs.map((r) => r.name).join(', ')); }
+  const skipped = [...got.skipped, ...files.filter((f) => f.big).map((f) => ({ name: f.name, why: 'too large' }))];
+  renderSettings();
+  toast((done.length ? `Loaded: ${done.join('; ')}.` : 'Nothing loaded.') + (skipped.length ? ` Skipped ${skipped.map((x) => `${x.name} (${x.why})`).join(', ')}.` : ''));
+});
+$('#s-export').addEventListener('click', () => {
+  if (!store.notes.length) return toast('No memory notes to save yet.');
+  if (!confirm("This makes a memory.txt with every note on the phone. Load the laptop's latest memory.txt first so none of its notes are lost. Save now?")) return;
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([memoryFile(store.notes)], { type: 'text/plain' })); a.download = 'memory.txt';
+  document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+  toast('Save it into Documents\\Jarvis, replacing memory.txt, and the laptop has the phone\'s notes too.');
 });
 $('#s-notify').addEventListener('click', async () => {
   if (!window.Notification) return toast('Notifications need JARVIS on your home screen (Share › Add to Home Screen).');

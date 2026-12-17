@@ -1,9 +1,9 @@
 // Offline start: the app's own files are cached so JARVIS opens without signal (maths, timers and reminders work
 // offline). OpenAI requests are never cached or touched. VERSION changes on every release (see tests/version.test.mjs).
-const VERSION = '0.1.0';
+const VERSION = '0.2.0';
 const CACHE = 'jarvis-' + VERSION;
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'css/app.css', 'js/app.js', 'js/store.js', 'js/vault.js', 'js/openai.js',
-  'js/voice.js', 'js/commands.js', 'js/calc.js', 'js/reminders.js', 'js/catalog.js', 'js/ics.js',
+  'js/voice.js', 'js/commands.js', 'js/calc.js', 'js/reminders.js', 'js/catalog.js', 'js/ics.js', 'js/laptop.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/icon-maskable-512.png'];
 
 self.addEventListener('install', (e) => { e.waitUntil(caches.open(CACHE).then((c) => c.addAll(FILES))); self.skipWaiting(); });
