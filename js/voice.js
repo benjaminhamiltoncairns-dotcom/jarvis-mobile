@@ -5,7 +5,7 @@ import { createCall } from './openai.js';
 export class LiveVoice {
   /** h: {key(), config(), onState(state, detail), onUser(text, final), onJarvis(text, final), onTool(name, args) -> Promise<string>, onUsage(usage),
    *      onNote(text): each finished sentence while note-taking is on} */
-  constructor(h) { this.h = h; this.connected = false; this.connecting = false; this.idleMs = 3 * 60000; this.noteIdleMs = 30 * 60000; this.done = new Set(); this.active = false; this.again = false; this.noteMode = false; }
+  constructor(h) { this.h = h; this.connected = false; this.connecting = false; this.idleMs = 3 * 60000; this.noteIdleMs = 30 * 60000; this.done = new Set(); this.pending = new Set(); this.active = false; this.again = false; this.noteMode = false; }
   async connect() {
     if (this.connected || this.connecting) return;
     this.connecting = true; this.h.onState?.('connecting');
@@ -30,7 +30,7 @@ export class LiveVoice {
   }
   disconnect(reason = '') { const was = this.connected; this._teardown(); if (was || reason) this.h.onState?.('off', reason); }
   _teardown() {
-    clearInterval(this._idle); this.connected = false; this.active = false; this.again = false; this.noteMode = false;
+    clearInterval(this._idle); this.connected = false; this.active = false; this.again = false; this.noteMode = false; this.pending.clear();
     try { this.dc?.close(); } catch { /* */ } try { this.pc?.close(); } catch { /* */ }
     this.mic?.getTracks().forEach((t) => t.stop()); this.mic = null;
     if (this.audio) { this.audio.srcObject = null; this.audio = null; }
@@ -54,7 +54,12 @@ export class LiveVoice {
   }
   _send(o) { if (this.dc?.readyState === 'open') this.dc.send(JSON.stringify(o)); }
   _touch() { this.last = Date.now(); }
-  _create() { if (this.active) this.again = true; else { this.active = true; this._send({ type: 'response.create' }); } }
+  /** Ask for one reply. Waits while a reply is still running or a tool is still working, so several tool calls in one
+   *  turn (e.g. Kinday and Outlook together) get ONE answer once all their results are in, not one answer each. */
+  _create() {
+    if (this.active || this.pending.size) { this.again = true; return; }
+    this.again = false; this.active = true; this._send({ type: 'response.create' });
+  }
   _event(ev) {
     switch (ev.type) {
       case 'input_audio_buffer.speech_started': this._touch(); this.h.onState?.('hearing'); break;
@@ -74,7 +79,7 @@ export class LiveVoice {
       case 'response.done':
         this.active = false;
         if (ev.response?.usage) this.h.onUsage?.(ev.response.usage);
-        if (this.again) { this.again = false; this._create(); }
+        if (this.again) this._create();
         break;
       case 'error': if (!/active response/i.test(ev.error?.message || '')) this.h.onState?.('warn', ev.error?.message || 'Voice service error'); break;
       default:
@@ -82,10 +87,11 @@ export class LiveVoice {
   }
   async _tool(id, name, argStr) {
     if (!id || this.done.has(id)) return;
-    this.done.add(id); this.h.onState?.('working', name);
+    this.done.add(id); this.pending.add(id); this.h.onState?.('working', name);
     let out;
     try { let args = {}; try { args = JSON.parse(argStr || '{}'); } catch { /* */ } out = await this.h.onTool(name, args); }
     catch (e) { out = `Error: ${e.message}`; }
+    this.pending.delete(id);
     if (!this.connected) return;
     this._send({ type: 'conversation.item.create', item: { type: 'function_call_output', call_id: id, output: String(out ?? 'Done.').slice(0, 6000) } });
     this._create(); this._touch();
