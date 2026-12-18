@@ -18,6 +18,8 @@ const server = http.createServer((req, res) => {
 await new Promise((r) => server.listen(0, '127.0.0.1', r));
 const URL_ = `http://127.0.0.1:${server.address().port}/`;
 const FAKE_KEY = 'sk-' + 'test'.repeat(8); // not a real key
+const CLIENT = '11111111-2222-3333-4444-555555555555', KDY = 'kdy_' + 'k'.repeat(43); // fakes
+const REFRESH = 'refresh-' + 'r'.repeat(40), ACCESS = 'eyJ' + 'a'.repeat(30) + '.bbbb.cccc';
 const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=='; // 1x1 picture
 
 const answer = { say: 'Paris, sir. Lovely in the spring.', card: { title: 'Capital of France', body: 'Paris is the capital.\n- Population about 2.1 million\n- On the Seine' }, links: [], memory: [] };
@@ -50,6 +52,32 @@ async function run(name, browserType, ctxOpts, { sw = true } = {}) {
       body: JSON.stringify({ output: [{ type: 'web_search_call' }, { type: 'message', content: [{ type: 'output_text', text: 'Here it is.', annotations: [{ type: 'url_citation', url: 'https://www.youtube.com/watch?v=gGdGFtwCNBE', title: 'The Killers - Mr. Brightside - YouTube' }] }] }], usage: { input_tokens: 500, output_tokens: 50 } }) });
     if (req.url().endsWith('/responses')) return route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse, headers: cors });
     return route.fulfill({ status: 404, body: '{}', headers: cors });
+  });
+  // Microsoft sign-in, Graph and Kinday, mocked: the sign-in page sends the browser straight back with a code.
+  const cors = { 'access-control-allow-origin': '*', 'access-control-allow-headers': 'authorization, content-type, prefer', 'access-control-allow-methods': 'GET, POST, OPTIONS' };
+  const jsonReply = (route, body, status = 200) => route.fulfill({ status, contentType: 'application/json', headers: cors, body: JSON.stringify(body) });
+  const seen = { tokenCode: null, graphAuth: [], kindayAuth: [] };
+  await ctx.route('https://login.microsoftonline.com/**', (route) => {
+    const req = route.request(), u = new URL(req.url());
+    if (u.pathname.endsWith('/authorize')) return route.fulfill({ status: 302, headers: { location: `${u.searchParams.get('redirect_uri')}?code=the-code&state=${u.searchParams.get('state')}` } });
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    seen.tokenCode = new URLSearchParams(req.postData() || '').get('code');
+    return jsonReply(route, { access_token: ACCESS, refresh_token: REFRESH, expires_in: 3600 });
+  });
+  await ctx.route('https://graph.microsoft.com/**', (route) => {
+    const req = route.request(), u = new URL(req.url());
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    seen.graphAuth.push(req.headers().authorization);
+    if (u.pathname === '/v1.0/me') return jsonReply(route, { displayName: 'Ben', mail: 'ben@revobase.com' });
+    if (u.pathname.endsWith('/calendarView')) return jsonReply(route, { value: [{ id: '1', subject: 'Board meeting', start: { dateTime: new Date().toISOString().slice(0, 10) + 'T09:00:00', timeZone: 'UTC' }, end: { dateTime: new Date().toISOString().slice(0, 10) + 'T10:00:00', timeZone: 'UTC' } }] });
+    if (u.pathname.endsWith('/messages')) return jsonReply(route, { value: [{ id: 'AAMkMessage0001', subject: 'Invoice 42', from: { emailAddress: { name: 'Sam', address: 'sam@x.com' } }, receivedDateTime: '2026-12-17T10:00:00Z', bodyPreview: 'Hi', isRead: false }] });
+    return jsonReply(route, { error: { message: 'not mocked' } }, 404);
+  });
+  await ctx.route('https://revobase-development.vercel.app/**', (route) => {
+    const req = route.request();
+    if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
+    seen.kindayAuth.push(req.headers().authorization);
+    return jsonReply(route, { from: '2026-12-19', to: '2026-12-19', events: [{ title: 'Swimming lesson', startDate: '2026-12-19', startTime: '08:00', endTime: '09:00', allDay: false }] });
   });
   // No transcript: answers are spoken (speech is turned off below so they show as a toast) and cards open as panels.
   const feedHas = (re, ms = 8000) => page.waitForFunction((src) => new RegExp(src).test(document.querySelector('#toast').textContent + ' ' + document.querySelector('#panels').textContent), re.source, { timeout: ms }).then(() => true, () => false);
@@ -91,10 +119,27 @@ async function run(name, browserType, ctxOpts, { sw = true } = {}) {
   await page.fill('#lk-pin', '1111'); await page.click('#lk-go');
   r.wrongPin = await page.waitForFunction(() => /Wrong PIN/.test(document.querySelector('#lk-msg').textContent), null, { timeout: 15000 }).then(() => true, () => false);
   await page.fill('#lk-pin', '2468'); await page.click('#lk-go'); r.unlocked = await page.waitForSelector('#app:not([hidden])', { timeout: 15000 }).then(() => true, () => false);
+  // Outlook and Kinday on the phone (all mocked): settings, the sign-in round trip through the PIN, cards, no tokens in storage
+  await page.click('#open-settings');
+  await page.fill('#s-ol-client', CLIENT); await page.fill('#s-ol-tenant', 'revobase.com'); await page.fill('#s-ol-sig', 'Ben Cairns\nREVOBASE');
+  await page.fill('#s-kin-url', 'https://revobase-development.vercel.app'); await page.fill('#s-kin-key', KDY); await page.click('#s-kin-save');
+  r.kindaySaved = await page.waitForFunction(() => document.querySelector('#s-kin-state').textContent === 'connected', null, { timeout: 5000 }).then(() => true, () => false);
+  r.redirectShown = (await page.textContent('#s-ol-redirect')) === URL_;
+  await page.click('#s-ol-signin'); // saves, leaves for "Microsoft" and comes back locked
+  r.backLocked = await page.waitForSelector('#lock:not([hidden])', { timeout: 15000 }).then(() => true, () => false) && !/code=/.test(page.url());
+  await page.fill('#lk-pin', '2468'); await page.click('#lk-go');
+  r.outlookSignedIn = await feedHas(/Connected to Outlook as ben@revobase\.com/, 20000) && seen.tokenCode === 'the-code';
+  await page.evaluate(() => localStorage.setItem('jarvis.settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('jarvis.settings') || '{}'), speak_answers: false })));
+  r.noTokensStored = await page.evaluate((secrets) => !Object.values(localStorage).some((v) => secrets.some((x) => v.includes(x))), [ACCESS, REFRESH, KDY]);
+  await ask("what's on my work calendar today"); r.workCalendar = await feedHas(/Board meeting/);
+  await ask('check my email'); r.workMail = await feedHas(/Invoice 42/);
+  await ask("what's on my calendar tomorrow"); r.kinday = await feedHas(/Swimming lesson/);
+  r.tokensOnlyToOwners = seen.graphAuth.length > 0 && seen.graphAuth.every((h) => h === `Bearer ${ACCESS}`) && seen.kindayAuth.length > 0 && seen.kindayAuth.every((h) => h === `Bearer ${KDY}`);
   r.offlineCache = !sw ? 0 : await page.evaluate(async () => { await navigator.serviceWorker?.ready; const keys = await caches.keys(); const c = keys[0] && await caches.open(keys[0]); return c ? (await c.keys()).length : 0; }).catch(() => 0);
   await page.screenshot({ path: `/tmp/jarvis-lite-${name}.png`, caret: 'initial' }); // the default injects a <style>, which our CSP rightly refuses
   await browser.close();
-  const ok = r.setupShown && r.keyNotPlain && r.noTranscript && r.coreDrawn && r.calc && r.ai && r.panelsClosed && r.picture && r.search && r.keySentOnlyToOpenAI && r.timerSet && r.timerFired && r.reminder && r.settings && r.laptopFiles && r.music && r.locked && r.wrongPin && r.unlocked && (!sw || r.offlineCache >= 10) && !problems.length;
+  const ok = r.setupShown && r.keyNotPlain && r.noTranscript && r.coreDrawn && r.calc && r.ai && r.panelsClosed && r.picture && r.search && r.keySentOnlyToOpenAI && r.timerSet && r.timerFired && r.reminder && r.settings && r.laptopFiles && r.music && r.locked && r.wrongPin && r.unlocked
+    && r.kindaySaved && r.redirectShown && r.backLocked && r.outlookSignedIn && r.noTokensStored && r.workCalendar && r.workMail && r.kinday && r.tokensOnlyToOwners && (!sw || r.offlineCache >= 10) && !problems.length;
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${JSON.stringify(r)}${problems.length ? ' problems=' + JSON.stringify(problems) : ''}`);
   return ok;
 }

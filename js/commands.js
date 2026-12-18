@@ -4,6 +4,8 @@ import { parseCalc } from './calc.js';
 import { parseReminder, parseTimer, parseReminderCommand } from './reminders.js';
 import { parsePlay } from './music.js';
 import { parseSearch } from './search.js';
+import { parseOutlook } from './outlook.js';
+import { parseKinday } from './kinday.js';
 
 export function clean(text) {
   let t = String(text || '').toLowerCase().trim();
@@ -24,6 +26,9 @@ export const HELP = [
   'PICTURES: "show me a picture of a red panda" (AI-generated, about a cent). "Close the panels" tidies up.',
   'SEARCH: "search for electric cars under 30k" opens a panel of web results to tap.',
   'MUSIC: "play Mr Brightside", "put on some jazz" (opens it on YouTube).',
+  'CALENDAR (Kinday): "what\'s on my calendar", "what\'s on tomorrow", "what\'s on my calendar on Friday"; live voice can add events.',
+  'OUTLOOK: "what\'s on my work calendar tomorrow", "what meetings do I have", "what\'s my next meeting", "check my email", "search my email for invoices", "emails from Sarah", "read email 2", "what groups am I in".',
+  'EMAIL: with live voice, "draft an email to Tom about …"; read the draft, then tap SEND or say "send it". Set it up in Settings › OUTLOOK.',
   'SPEND: "how much have I spent", "set a daily limit of 2 dollars".',
   '"Clear the chat" starts a fresh conversation. "Lock" locks JARVIS.',
 ];
@@ -36,6 +41,8 @@ export function parse(raw, now = new Date()) {
   if (/^(stop|be quiet|shut up|hang up|end (the )?call|goodbye|bye)$/.test(t)) return { type: 'stop' };
   if (/^(clear|reset|new) (the )?(chat|conversation)$|^start (a )?new (chat|conversation)$/.test(t)) return { type: 'clear_chat' };
   if (/^lock( jarvis| the app)?$/.test(t)) return { type: 'lock' };
+  { const o = parseOutlook(t); if (o) return o; } // work Outlook: calendar, mail, sending a draft Ben has seen
+  { const k = parseKinday(t); if (k) return k; } // "what's on my calendar tomorrow" (Kinday)
   { const c = parseCalc(t); if (c) return c; }
   { const r = parseTimer(t, now) || parseReminder(t, now) || parseReminderCommand(t); if (r) return r; }
   if (/^what do you (?:remember|know)(?: about me)?$|^what(?:'s| is) in your memory$|^show (?:me )?your (?:notes|memory)(?: about me)?$/.test(t)) return { type: 'recall' };
