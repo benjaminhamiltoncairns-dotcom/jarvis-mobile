@@ -19,7 +19,7 @@ import { Work } from './work.js';
 import { cleanConfig, redirectUri } from './graph.js';
 import { cleanUrl, isKey, KINDAY_ORIGINS } from './kinday.js';
 
-export const VERSION = '0.7.1';
+export const VERSION = '0.8.0';
 const $ = (s) => document.querySelector(s);
 const store = new Store(), vault = new Vault();
 const usd = (n) => '$' + (n || 0).toFixed(n >= 10 ? 2 : n >= 0.01 ? 2 : 3);
@@ -72,7 +72,10 @@ function openPanel(html) {
   const el = document.createElement('section'); el.className = 'panel';
   el.innerHTML = `<button class="x" aria-label="Close panel">✕</button><div class="pbody">${html}</div>`;
   panels.prepend(el);
-  while (panels.children.length > 3) panels.lastElementChild.remove();
+  while (panels.children.length > 3) { // the oldest goes, but an email draft stays while it is open
+    const old = [...panels.children].reverse().find((p) => !p.classList.contains('panel-draft')) || panels.lastElementChild;
+    old.remove();
+  }
   dockCore(); return el.querySelector('.pbody');
 }
 function closePanels() { panels.innerHTML = ''; dockCore(); }
@@ -107,7 +110,7 @@ function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = fals
 function status(t, state = 'idle') { $('#state').textContent = t; core?.setState(state); $('#app').dataset.state = state; }
 
 // ------------------------------------------------------------------ Outlook and Kinday (js/work.js)
-const work = new Work({ store, vault, ui: { openPanel, cardHtml, say: (t) => jarvis(t), toast: (t) => toast(t), panelsChanged: () => dockCore(), signIn: () => outlookSignIn() } });
+const work = new Work({ store, vault, ui: { openPanel, cardHtml, esc, say: (t) => jarvis(t), toast: (t) => toast(t), panelsChanged: () => dockCore(), signIn: () => outlookSignIn() } });
 /** Leave for the Microsoft sign-in; Microsoft sends Ben back here with a code (finished after the PIN). */
 async function outlookSignIn() {
   try { const url = await work.outlook.beginSignIn(location); voice.disconnect(); toast('Opening the Microsoft sign-in…'); location.assign(url); }
@@ -168,7 +171,8 @@ async function askAI(text) {
     store.pushHistory('user', text); store.pushHistory('assistant', reply.say + (reply.card ? `\n${reply.card.title}: ${reply.card.body}` : ''));
     store.addSpend(reasoningCost(s.model, meta.usage) || 0);
     busy = false; status('TAP TO TALK');
-    jarvis(reply.say, reply.card || reply.links.length ? cardHtml(reply.card || { title: 'Links', body: '' }) + linksHtml(reply.links) : '');
+    const said = reply.email ? await work.draftFromAssist(reply.email, text, reply.say) : reply.say;
+    jarvis(said, reply.card || reply.links.length ? cardHtml(reply.card || { title: 'Links', body: '' }) + linksHtml(reply.links) : '');
   } catch (e) {
     busy = false; status('ERROR', 'error'); setTimeout(() => !busy && !voice.connected && status('TAP TO TALK'), 2500);
     toast(e instanceof OpenAIError ? e.message : `Something went wrong: ${e.message}`);
@@ -225,7 +229,7 @@ function local(c) {
     case 'search': { showSearch(c.query); return; }
     case 'close_panels': return closePanels();
     case 'outlook_signin': case 'outlook_signout': case 'outlook_events': case 'outlook_mail': case 'outlook_read': case 'outlook_groups':
-    case 'outlook_send': case 'outlook_discard': case 'outlook_save_draft': case 'kinday_events':
+    case 'outlook_send': case 'outlook_discard': case 'outlook_save_draft': case 'outlook_show_draft': case 'kinday_events':
       return work.command(c); // typed by Ben: "send it" here is his own word
     default: return askAI(c.raw || '');
   }
@@ -414,6 +418,7 @@ const voice = new LiveVoice({
         if (reply.card || reply.links.length) openPanel(cardHtml(reply.card || { title: 'Links', body: '' }) + linksHtml(reply.links));
         store.addSpend(reasoningCost(s.model, meta.usage) || 0); refresh();
         for (const m of reply.memory) applyMemory(m.op, m.text);
+        if (reply.email) return `${await work.draftFromAssist(reply.email, a.question || '', '')} ${work._draftOnScreen() ? work.draftToolResult() : ''}`;
         return `${reply.say}\n${reply.card ? `${reply.card.title}: ${reply.card.body}` : ''}`;
       } catch (e) { toast(e.message); return `Error: ${e.message}`; }
     }

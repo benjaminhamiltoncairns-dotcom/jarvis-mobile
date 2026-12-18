@@ -50,6 +50,9 @@ async function run(name, browserType, ctxOpts, { sw = true } = {}) {
       body: JSON.stringify({ output: [{ type: 'message', content: [{ type: 'output_text', text: 'Results.', annotations: [{ type: 'url_citation', url: 'https://www.bbc.co.uk/weather?utm_source=x', title: 'BBC Weather' }, { type: 'url_citation', url: 'http://insecure.example/', title: 'Insecure' }] }] }], usage: { input_tokens: 400, output_tokens: 40 } }) });
     if (req.url().endsWith('/responses') && /YouTube video/.test(req.postData() || '')) return route.fulfill({ status: 200, contentType: 'application/json', headers: cors,
       body: JSON.stringify({ output: [{ type: 'web_search_call' }, { type: 'message', content: [{ type: 'output_text', text: 'Here it is.', annotations: [{ type: 'url_citation', url: 'https://www.youtube.com/watch?v=gGdGFtwCNBE', title: 'The Killers - Mr. Brightside - YouTube' }] }] }], usage: { input_tokens: 500, output_tokens: 50 } }) });
+    if (req.url().endsWith('/responses') && /BEN SAID: draft me an email|draft me an email/.test(req.postData() || '')) return route.fulfill({ status: 200, contentType: 'application/json', headers: cors,
+      body: JSON.stringify({ output: [{ type: 'message', content: [{ type: 'output_text', text: JSON.stringify({ say: "Here's the draft.", card: null, links: [], memory: [],
+        email: { to: ['tom@revobase.com'], cc: [], subject: 'Friday review', body: "Hi Tom,\n\nCould we move Friday's review to 2pm?\n\nKind regards,\nBen" } }) }] }], usage: { input_tokens: 400, output_tokens: 80 } }) });
     if (req.url().endsWith('/responses')) return route.fulfill({ status: 200, contentType: 'text/event-stream', body: sse, headers: cors });
     return route.fulfill({ status: 404, body: '{}', headers: cors });
   });
@@ -137,12 +140,20 @@ async function run(name, browserType, ctxOpts, { sw = true } = {}) {
   await ask("what's on my work calendar today"); r.workCalendar = await feedHas(/Board meeting/);
   await ask('check my email'); r.workMail = await feedHas(/Invoice 42/);
   await ask("what's on my calendar tomorrow"); r.kinday = await feedHas(/Swimming lesson/);
+  // a typed "draft me an email" opens an Outlook-style draft panel (To, Subject, text, signature, SEND/EDIT/SAVE/DISCARD)
+  await ask('draft me an email to Tom about moving the Friday review');
+  r.draftPanel = await page.waitForSelector('#panels .panel-draft .compose', { timeout: 8000 }).then(() => page.evaluate(() => {
+    const c = document.querySelector('#panels .panel-draft .compose');
+    return [...c.querySelectorAll('.cm-row label')].map((l) => l.textContent).join() === 'From,To,Subject' && /tom@revobase\.com/.test(c.textContent)
+      && /Ben Cairns\nREVOBASE/.test(c.querySelector('.cm-sig')?.textContent || '') && [...c.querySelectorAll('button[data-draft]')].map((b) => b.dataset.draft).join() === 'send,edit,save,discard';
+  }), () => false);
+  await page.screenshot({ path: `/tmp/jarvis-lite-draft-${name}.png`, caret: 'initial' });
   r.tokensOnlyToOwners = seen.graphAuth.length > 0 && seen.graphAuth.every((h) => h === `Bearer ${ACCESS}`) && seen.kindayAuth.length > 0 && seen.kindayAuth.every((h) => h === `Bearer ${KDY}`);
   r.offlineCache = !sw ? 0 : await page.evaluate(async () => { await navigator.serviceWorker?.ready; const keys = await caches.keys(); const c = keys[0] && await caches.open(keys[0]); return c ? (await c.keys()).length : 0; }).catch(() => 0);
   await page.screenshot({ path: `/tmp/jarvis-lite-${name}.png`, caret: 'initial' }); // the default injects a <style>, which our CSP rightly refuses
   await browser.close();
   const ok = r.setupShown && r.keyNotPlain && r.noTranscript && r.coreDrawn && r.calc && r.ai && r.panelsClosed && r.picture && r.search && r.keySentOnlyToOpenAI && r.timerSet && r.timerFired && r.reminder && r.settings && r.laptopFiles && r.music && r.locked && r.wrongPin && r.unlocked
-    && r.kindaySaved && r.redirectShown && r.backLocked && r.outlookSignedIn && r.noTokensStored && r.workCalendar && r.workMail && r.kinday && r.tokensOnlyToOwners && (!sw || r.offlineCache >= 10) && !problems.length;
+    && r.kindaySaved && r.redirectShown && r.backLocked && r.outlookSignedIn && r.noTokensStored && r.workCalendar && r.workMail && r.kinday && r.draftPanel && r.tokensOnlyToOwners && (!sw || r.offlineCache >= 10) && !problems.length;
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${JSON.stringify(r)}${problems.length ? ' problems=' + JSON.stringify(problems) : ''}`);
   return ok;
 }

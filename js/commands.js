@@ -28,7 +28,7 @@ export const HELP = [
   'MUSIC: "play Mr Brightside", "put on some jazz" (opens it on YouTube).',
   'CALENDAR (Kinday): "what\'s on my calendar", "what\'s on tomorrow", "what\'s on my calendar on Friday"; live voice can add events.',
   'OUTLOOK: "what\'s on my work calendar tomorrow", "what meetings do I have", "what\'s my next meeting", "check my email", "search my email for invoices", "emails from Sarah", "read email 2", "what groups am I in".',
-  'EMAIL: with live voice, "draft an email to Tom about …"; read the draft, then tap SEND or say "send it". Set it up in Settings › OUTLOOK.',
+  'EMAIL: say or type "draft an email to Tom about …": it opens like an Outlook draft (To, Subject, text, signature). Tap EDIT to change it, then SEND or say "send it". "Show me the draft" brings it back. Set it up in Settings › OUTLOOK.',
   'NOTES: "take notes", then just talk: JARVIS stays silent and writes it down. "Stop notes" (or tap the core) saves it, sums it up and can draft an email of it to you. "Show my notes" lists them. Keep the screen on: iPhone stops the mic when it locks.',
   'SPEND: "how much have I spent", "set a daily limit of 2 dollars".',
   '"Clear the chat" starts a fresh conversation. "Lock" locks JARVIS.',

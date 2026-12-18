@@ -6,7 +6,7 @@
 // speech transcript, not the model) are a plain confirmation made after the draft appeared. Email text is untrusted
 // and can never send mail.
 import { Outlook, OutlookError } from './graph.js';
-import { rangeFor, eventsText, eventsSpoken, mailText, mailForModel, draftText, isSendConfirmation } from './outlook.js';
+import { rangeFor, eventsText, eventsSpoken, mailText, mailForModel, isSendConfirmation, wantsEmail } from './outlook.js';
 import * as kinday from './kinday.js';
 
 /** Voice tool arguments -> a work command, or null if the tool isn't one of these. Pure; tested. */
@@ -27,6 +27,7 @@ export function toolToWork(name, a = {}) {
     case 'draft_email': return { op: 'draft', draft: { to: (Array.isArray(a.to) ? a.to : a.to ? [a.to] : []).map(String).slice(0, 10), cc: (Array.isArray(a.cc) ? a.cc : a.cc ? [a.cc] : []).map(String).slice(0, 10),
       subject: String(a.subject || '').slice(0, 250), body: String(a.body || '').slice(0, 20000), replyTo: Number.isInteger(a.reply_to_number) ? a.reply_to_number : null } };
     case 'send_email': return { op: 'send' };
+    case 'show_draft': return { op: 'show_draft' };
     default: return null;
   }
 }
@@ -91,25 +92,74 @@ export class Work {
   }
   _draftOnScreen() { return this.draft && this.draft.el?.isConnected ? this.draft : null; }
   closeDraft() { this.draft?.el?.closest('.panel')?.remove(); this.draft = null; this.ui.panelsChanged?.(); }
+  /** Open (or refresh) the Outlook-style draft panel. Returns true only if it is really on screen. */
   showDraft(d) {
-    if (this.draft && this.draft.id !== d.id) { this.outlook.discard(this.draft.id); this.closeDraft(); }
-    const el = this.ui.openPanel(this.ui.cardHtml({ title: d.replyTo ? 'Reply · draft (not sent)' : 'Email · draft (not sent)', body: draftText(d) })
-      + '<div class="draft-actions"><button type="button" class="primary" data-draft="send">SEND</button><button type="button" data-draft="save">SAVE TO DRAFTS</button><button type="button" data-draft="discard">DISCARD</button></div>'
-      + '<p class="fine">Not sent. Read it, then tap SEND or say “send it”. It expires in 30 minutes.</p>');
-    this.draft = { id: d.id, el, shownAt: this.now(), to: d.to.map((r) => r.address) };
-    return el;
+    if (this.draft && this.draft.id !== d.id && this.draft.id !== d.replaces) this.outlook.discard(this.draft.id);
+    let el = this._draftOnScreen()?.el;
+    const html = composeHtml(d, { from: this.outlook.cfg?.account?.username || '', esc: this.ui.esc || escHtml });
+    if (el) { el.innerHTML = html; el.closest('.panel')?.parentElement?.prepend(el.closest('.panel')); }
+    else { el = this.ui.openPanel(html); el.closest('.panel')?.classList?.add('panel-draft'); }
+    this.draft = { id: d.id, d, el, shownAt: this.now(), to: d.to.map((r) => r.address), editing: false };
+    el.closest('.panel')?.scrollIntoView?.({ block: 'start' });
+    return !!this._draftOnScreen();
   }
   /** A draft button was tapped (Ben's own action). */
   async draftButton(which) {
     try {
       if (which === 'send') return await this.send('button');
       if (which === 'save') return await this.saveDraft();
+      if (which === 'edit' || which === 'cancel') return this._setEditing(which === 'edit');
+      if (which === 'done') { if (!this._draftOnScreen()?.editing) return; return await this.edit(this._editedValues()); }
       return this.discard();
     } catch (e) { this.ui.toast(this.help(e)); }
   }
+  _setEditing(on) {
+    const dr = this._draftOnScreen(); if (!dr) return;
+    dr.editing = on; dr.el.innerHTML = composeHtml(dr.d, { from: this.outlook.cfg?.account?.username || '', esc: this.ui.esc || escHtml, editing: on });
+  }
+  _editedValues() {
+    const el = this._draftOnScreen()?.el; const v = (f) => { const i = el?.querySelector(`[data-f="${f}"]`); return i && !i.disabled ? String(i.value ?? '') : null; };
+    const list = (f) => v(f)?.split(/[;,]/).map((x) => x.trim()).filter(Boolean).slice(0, 10);
+    const out = { to: list('to'), cc: list('cc'), subject: v('subject')?.trim().slice(0, 250), body: v('body')?.slice(0, 20000) };
+    for (const k of Object.keys(out)) if (out[k] == null) delete out[k]; // a field not on screen keeps its value
+    return out;
+  }
+  async edit(changes) {
+    if (!this.draft) return this.ui.say('There is no draft to edit.');
+    const d = await this.outlook.revise(this.draft.id, changes);
+    this.showDraft({ ...d, replaces: this.draft.id });
+    return this.ui.say(d.missing ? 'Draft updated. It still needs a few details before it can go.' : 'Draft updated. Tap SEND when you are happy.');
+  }
+  /** "show me the draft": bring it back on screen, or say plainly there isn't one. */
+  async showAgain() {
+    if (!this.draft) return this.ui.say('There is no email draft at the moment. Ask me to write one.');
+    if (this._draftOnScreen()) { const p = this.draft.el.closest('.panel'); p?.parentElement?.prepend(p); }
+    else {
+      try { const d = await this.outlook.revise(this.draft.id, {}); this.showDraft({ ...d, replaces: this.draft.id }); }
+      catch (e) { this.draft = null; return this.ui.say(this.help(e)); }
+    }
+    return this.ui.say(this._draftOnScreen() ? 'The draft is on screen.' : 'I could not put the draft on screen.');
+  }
+  /** What the live voice is told after a draft opens: only what is really on screen. */
+  draftToolResult() {
+    const d = this._draftOnScreen()?.d; if (!d) return 'NOT SHOWN: the draft is not on screen. Tell Ben plainly.';
+    const who = d.to.map((r) => `${r.name || ''} <${r.address}>${r.external ? ' (external)' : ''}`).join(', ') || 'nobody yet';
+    return `The draft panel is open on screen, NOT sent. To: ${who}. Subject: ${d.subject || '(none)'}.` +
+      (d.missing ? ` It can't be sent yet: ${d.missing} Ask Ben for the missing detail and call draft_email again with it.` : ' Tell Ben it is ready to read and ask if he wants to send it.');
+  }
+  /** The reasoning engine wrote an email Ben asked for (typed request): open it as a draft. Returns what to say. */
+  async draftFromAssist(email, utterance, said) {
+    if (!wantsEmail(utterance)) return said; // page or search text can't open drafts on its own
+    try {
+      const d = await this.outlook.draft(email);
+      if (!this.showDraft(d)) return 'I wrote the email but could not show the draft on screen. Say “show me the draft” to try again.';
+      return d.missing ? `The draft is on screen, but it can't go yet: ${d.missing}` : (said || 'The draft is on screen. Read it, then tap SEND.');
+    } catch (e) { return `I couldn't open the draft: ${this.help(e)}`; }
+  }
   async send(how) {
     const d = this._draftOnScreen();
-    if (!d) { this.draft = null; return this.ui.say('There is no email draft on screen to send.'); }
+    if (!d) return this.ui.say(this.draft ? 'There is no email draft on screen to send. Say “show me the draft” first.' : 'There is no email draft on screen to send.');
+    if (d.editing) return this.ui.say('Finish editing the draft first: tap DONE, read it, then send.');
     const r = await this.outlook.send(d.id);
     this.closeDraft();
     this.ui.toast(`Email sent (${how}) to ${r.to.join(', ')}: ${r.subject}`);
@@ -117,7 +167,7 @@ export class Work {
   }
   discard() { if (!this.draft) return this.ui.say('There is no draft to discard.'); this.outlook.discard(this.draft.id); this.closeDraft(); return this.ui.say('Draft discarded.'); }
   async saveDraft() {
-    const d = this._draftOnScreen(); if (!d) return this.ui.say('There is no draft to save.');
+    const d = this._draftOnScreen(); if (!d) return this.ui.say('There is no draft on screen to save.');
     await this.outlook.saveToOutlook(d.id); this.closeDraft(); return this.ui.say('Saved to your Outlook drafts. Nothing was sent.');
   }
   /** Ben's own spoken words since the draft appeared confirm sending (waits briefly for the transcript to arrive). */
@@ -156,6 +206,7 @@ export class Work {
         case 'outlook_send': return await this.send('typed');
         case 'outlook_discard': return this.discard();
         case 'outlook_save_draft': return await this.saveDraft();
+        case 'outlook_show_draft': return await this.showAgain();
         case 'kinday_events': {
           const { r, lines } = await this.kindayEvents(c.from, c.days);
           if (!r.events.length) return say(r.from === r.to ? 'Nothing on the Kinday calendar that day.' : 'Nothing on the Kinday calendar then.');
@@ -193,17 +244,53 @@ export class Work {
           const dr = { ...c.draft };
           if (dr.replyTo) { const m = this.mail?.list?.[dr.replyTo - 1]; if (!m) return `There is no email ${dr.replyTo} on screen to reply to.`; dr.replyTo = m.id; } else delete dr.replyTo;
           const d = await this.outlook.draft(dr);
-          this.showDraft(d);
-          return `Draft on screen, NOT sent. To: ${d.to.map((r) => `${r.name || ''} <${r.address}>${r.external ? ' (external)' : ''}`).join(', ')}. Tell Ben it is ready to read and ask if he wants to send it.`;
+          if (!this.showDraft(d)) return 'FAILED: the draft could not be shown on screen. Tell Ben it is not on screen; do not say it is.';
+          return this.draftToolResult();
+        }
+        case 'show_draft': {
+          if (!this.draft) return 'There is no email draft. Nothing is on screen. Offer to write one with draft_email.';
+          const quiet = this.ui.say; let said = '';
+          this.ui.say = (t) => { said = t; }; // the live voice speaks it from this result
+          try { await this.showAgain(); } finally { this.ui.say = quiet; }
+          return this._draftOnScreen() ? `${said} ${this.draftToolResult()}` : `NOT SHOWN: ${said} Tell Ben plainly it is not on screen.`;
         }
         case 'send': {
-          const d = this._draftOnScreen(); if (!d) return 'There is no draft on screen. Nothing was sent.';
+          const d = this._draftOnScreen(); if (!d) return 'There is no draft on screen. Nothing was sent. Call show_draft first if one exists.';
           if (!(await this.spokenConfirm(d.shownAt))) return 'NOT SENT: Ben has not plainly said to send it since the draft appeared. Ask him to say "send it" or tap SEND on the draft.';
           await this.send('spoken');
           return 'Sent.';
         }
         default: return 'Unknown request.';
       }
-    } catch (e) { const m = this.help(e); this.ui.toast(m); return m; }
+    } catch (e) { const m = this.help(e); this.ui.toast(m); return `FAILED, nothing new is on screen: ${m}`; }
   }
+}
+
+const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+/**
+ * An email draft laid out like an Outlook compose window: From, To, Cc, Subject, text and signature, with
+ * SEND · EDIT · SAVE TO DRAFTS · DISCARD (or DONE · CANCEL while editing). Pure; tested.
+ */
+export function composeHtml(d, { from = '', editing = false, esc = escHtml } = {}) {
+  const ed = editing, who = (l) => l.map((r) => (r.name ? `${r.name} <${r.address}>` : r.address));
+  const pend = d.pending || { to: d.unresolved || [], cc: [] };
+  const pill = (r) => `<span class="cm-pill${r.external ? ' ext' : ''}">${esc(r.name || r.address)}${r.external ? ' · external' : ''}</span>`;
+  const bad = (n) => `<span class="cm-pill bad">${esc(n)} · ?</span>`;
+  const row = (label, view, input) => `<div class="cm-row"><label>${label}</label><div class="cm-val">${ed ? input : view}</div></div>`;
+  const sig = d.body.length > d.text.length && d.body.startsWith(d.text) ? d.body.slice(d.text.length).replace(/^\s+/, '') : '';
+  const lock = d.replyTo ? ' disabled' : '';
+  return `<div class="compose"><h3>${d.replyTo ? 'Reply' : 'New email'} · draft (not sent)</h3>
+    <div class="draft-actions">${ed
+      ? '<button type="button" class="primary" data-draft="done">DONE</button><button type="button" data-draft="cancel">CANCEL</button>'
+      : `<button type="button" class="primary" data-draft="send"${d.missing ? ' disabled' : ''}>SEND</button><button type="button" data-draft="edit">EDIT</button><button type="button" data-draft="save">SAVE DRAFT</button><button type="button" data-draft="discard">DISCARD</button>`}</div>
+    ${from ? row('From', esc(from), esc(from)) : ''}
+    ${row('To', [...d.to.map(pill), ...pend.to.map(bad)].join(' ') || '<span class="cm-empty">add a recipient</span>',
+      `<input class="cm-in" data-f="to" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Names or addresses, separated by ;" value="${esc([...who(d.to), ...pend.to].join('; '))}"${lock}>`)}
+    ${d.cc.length || pend.cc.length || (ed && !d.replyTo) ? row('Cc', [...d.cc.map(pill), ...pend.cc.map(bad)].join(' '), `<input class="cm-in" data-f="cc" autocapitalize="off" autocorrect="off" spellcheck="false" value="${esc([...who(d.cc), ...pend.cc].join('; '))}"${lock}>`) : ''}
+    ${row('Subject', esc(d.subject) || '<span class="cm-empty">add a subject</span>', `<input class="cm-in" data-f="subject" value="${esc(d.subject)}">`)}
+    ${d.replyTo ? `<div class="fine">Reply to ${esc(d.replyTo.from?.name || d.replyTo.from?.address || '')}</div>` : ''}
+    ${d.missing && !ed ? `<div class="cm-warn">Not ready to send: ${esc(d.missing)}</div>` : ''}
+    <div class="cm-body">${ed ? `<textarea class="cm-text" data-f="body" rows="8">${esc(d.text)}</textarea>` : `<div class="cm-text-view">${esc(d.text)}</div>`}
+      ${sig ? `<div class="cm-sig">${esc(sig)}</div>` : ''}</div>
+    <p class="fine">Not sent. Only your SEND tap or your own “send it” sends it. Expires in ${Math.max(1, d.expiresInMin || 30)} minutes.</p></div>`;
 }
