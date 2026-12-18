@@ -88,6 +88,13 @@ function slimEvent(e, calendar) {
 }
 
 /** Clean one recipient list: addresses kept, names returned for lookup. Pure; tested. */
+/** What still stops a draft being sent ('' = ready). Pure; tested. */
+export function draftMissing(d) {
+  if (d.unresolved?.length) return `I couldn't find an email address for ${d.unresolved.join(', ')}. Type the full address on the draft (EDIT) or say it.`;
+  if (!d.to.length) return 'the email has no recipient yet. Add one on the draft (EDIT) or say who it goes to.';
+  if (!d.subject) return 'the email has no subject yet. Add one on the draft (EDIT) or say it.';
+  return '';
+}
 export function splitRecipients(list) {
   const out = { addresses: [], names: [] };
   for (const raw of (Array.isArray(list) ? list : String(list || '').split(/[;,]/)).slice(0, 10)) {
@@ -321,30 +328,40 @@ export class Outlook {
     if (!text) throw new OutlookError('The email needs some text.', 400);
     // text = what was written; body = text + signature (what Ben sees on the draft and what is sent)
     const d = { id: randomId(9, this.crypto), created: this.now(), subject: String(subject || '').trim().slice(0, 250), text,
-      body: withSignature(text, this.cfg.signature), to: [], cc: [], replyTo: null };
+      body: withSignature(text, this.cfg.signature), to: [], cc: [], unresolved: [], replyTo: null };
     if (replyTo) {
       const m = await this.message(replyTo);
       d.replyTo = { id: m.id, subject: m.subject, from: m.from };
       d.to = [m.from]; d.subject = d.subject || (/^re:/i.test(m.subject) ? m.subject : `RE: ${m.subject}`);
     } else {
+      // An unfinished draft (no recipient, an unknown name, no subject) is still shown, like an Outlook compose
+      // window, so Ben can fill it in; send() refuses until it is complete.
+      d.pending = { to: [], cc: [] };
       for (const [key, list] of [['to', to], ['cc', cc]]) {
         const { addresses, names } = splitRecipients(list);
         const { found, missing } = await this._resolve(names);
-        if (missing.length) throw new OutlookError(`I couldn't find an email address for ${missing.join(', ')}. Say the full address.`, 404);
         d[key] = [...addresses.map((a) => ({ name: '', address: a })), ...found];
+        d.pending[key] = missing;
       }
-      if (!d.to.length) throw new OutlookError('Who should the email go to?', 400);
-      if (!d.subject) throw new OutlookError('The email needs a subject.', 400);
+      d.unresolved = [...d.pending.to, ...d.pending.cc];
     }
     const home = (this.cfg.account?.username || '').split('@')[1]?.toLowerCase() || '';
     for (const r of [...d.to, ...d.cc]) r.external = !!home && !r.address.toLowerCase().endsWith('@' + home);
     this.drafts.set(d.id, d);
     return this._public(d);
   }
+  /** Change a pending draft (Ben edited it on screen, or asked for edits). Returns the new draft; the old id stops working. */
+  async revise(id, changes = {}) {
+    const old = this._get(id);
+    this.drafts.delete(id);
+    if (old.replyTo) return this.draft({ replyTo: old.replyTo.id, subject: changes.subject ?? old.subject, body: changes.body ?? old.text });
+    return this.draft({ to: changes.to ?? [...old.to.map((r) => r.address), ...(old.pending?.to || [])], cc: changes.cc ?? [...old.cc.map((r) => r.address), ...(old.pending?.cc || [])], subject: changes.subject ?? old.subject, body: changes.body ?? old.text });
+  }
   discard(id) { return { discarded: this.drafts.delete(String(id || '')) }; }
   /** Send a draft Ben has confirmed (app.js calls this only after the SEND button or his own "send it"). */
   async send(id) {
     const d = this._get(id);
+    const missing = draftMissing(d); if (missing) throw new OutlookError(`Not sent: ${missing}`, 400);
     this.drafts.delete(d.id); // never send the same draft twice
     if (d.replyTo) await this._graph('POST', `/me/messages/${encodeURIComponent(d.replyTo.id)}/reply`, { comment: d.body });
     else await this._graph('POST', '/me/sendMail', { message: this._message(d), saveToSentItems: true });
@@ -353,6 +370,7 @@ export class Outlook {
   /** Save the draft into Outlook's Drafts folder instead of sending. */
   async saveToOutlook(id) {
     const d = this._get(id);
+    if (d.unresolved.length) throw new OutlookError(`Not saved: ${draftMissing(d)}`, 400);
     if (d.replyTo) { const r = await this._graph('POST', `/me/messages/${encodeURIComponent(d.replyTo.id)}/createReply`, { comment: d.body }); this.drafts.delete(d.id); return { saved: true, id: r.id || null }; }
     const r = await this._graph('POST', '/me/messages', this._message(d));
     this.drafts.delete(d.id);
@@ -369,5 +387,5 @@ export class Outlook {
     return d;
   }
   _expire() { const now = this.now(); for (const [k, d] of this.drafts) if (now - d.created > DRAFT_TTL) this.drafts.delete(k); }
-  _public(d) { return { id: d.id, to: d.to, cc: d.cc, subject: d.subject, body: d.body, replyTo: d.replyTo, expiresInMin: Math.round((DRAFT_TTL - (this.now() - d.created)) / 60000) }; }
+  _public(d) { return { id: d.id, to: d.to, cc: d.cc, unresolved: d.unresolved, pending: d.pending || { to: [], cc: [] }, subject: d.subject, text: d.text, body: d.body, replyTo: d.replyTo, missing: draftMissing(d), expiresInMin: Math.round((DRAFT_TTL - (this.now() - d.created)) / 60000) }; }
 }

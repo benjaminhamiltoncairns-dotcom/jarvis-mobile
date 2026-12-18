@@ -87,7 +87,22 @@ label.filebtn input{position:absolute;width:1px;height:1px;opacity:0;pointer-eve
 .results li{margin:8px 0}
 .results a{color:var(--cyan2);text-decoration:none;font-weight:600}
 .results span{display:block;color:var(--muted);font-size:12px}
-.draft-actions{display:flex;gap:8px;margin-top:10px}
+.draft-actions{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+/* email draft, laid out like an Outlook compose window */
+.compose .draft-actions{margin:0 0 6px}
+.compose h3{margin:0 0 8px;font-size:14px;letter-spacing:.08em;color:var(--cyan2);text-transform:uppercase}
+.cm-row{display:flex;align-items:center;gap:10px;padding:6px 0;border-bottom:1px solid rgba(56,214,255,.15)}
+.cm-row label{flex:0 0 58px;font-size:11px;letter-spacing:.12em;color:var(--muted);text-transform:uppercase}
+.cm-val{flex:1;min-width:0;display:flex;flex-wrap:wrap;gap:5px;word-break:break-word}
+.cm-pill{padding:2px 8px;border:1px solid var(--line);border-radius:12px;font-size:13px}
+.cm-pill.ext{border-color:var(--gold);color:var(--gold)} .cm-pill.bad{border-color:#ff5a5a;color:#ff8a8a}
+.cm-empty{color:var(--muted);font-style:italic}
+.cm-in,.cm-text{width:100%;box-sizing:border-box;background:rgba(0,0,0,.35);border:1px solid var(--line);border-radius:8px;color:#fff;padding:7px 8px;font:inherit;font-size:16px}
+.cm-warn{margin:8px 0 0;padding:6px 9px;border:1px solid var(--gold);border-radius:8px;color:var(--gold);font-size:13px}
+.cm-body{padding:10px 0 0;max-height:42vh;overflow-y:auto}
+.cm-text-view{white-space:pre-wrap;line-height:1.45}
+.cm-text{resize:vertical;line-height:1.45}
+.cm-sig{white-space:pre-wrap;margin-top:10px;padding-top:6px;border-top:1px dashed var(--line);color:var(--muted);font-size:14px}
 .draft-actions button{flex:1;padding:10px 8px;font-size:13px;letter-spacing:.06em}
 #settings textarea{resize:vertical;white-space:pre-wrap}
 button:disabled{opacity:.45}

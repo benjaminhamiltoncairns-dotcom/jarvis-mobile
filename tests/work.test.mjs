@@ -8,7 +8,7 @@ import { Vault } from '../js/vault.js';
 import { Outlook, authorizeUrl, redirectUri, cleanConfig, withSignature, SCOPES } from '../js/graph.js';
 import { KINDAY_ORIGINS, listEvents, addEvent } from '../js/kinday.js';
 import { Work, toolToWork } from '../js/work.js';
-import { VOICE_TOOLS, sessionConfig } from '../js/openai.js';
+import { VOICE_TOOLS, sessionConfig, cleanReply, SCHEMA } from '../js/openai.js';
 import { DEFAULTS } from '../js/store.js';
 
 class Mem { constructor() { this.m = new Map(); } getItem(k) { return this.m.has(k) ? this.m.get(k) : null; } setItem(k, v) { this.m.set(k, String(v)); } removeItem(k) { this.m.delete(k); } key(i) { return [...this.m.keys()][i] ?? null; } get length() { return this.m.size; } }
@@ -99,7 +99,7 @@ function workSetup(routes, { signature = '' } = {}) {
     await vault.putSecret('ms_refresh', REFRESH);
     const { fetchImpl, calls } = fakeMicrosoft(routes);
     const panels = [], said = [], toasts = [];
-    const ui = { openPanel: (html) => { const el = { html, isConnected: true, closest: () => ({ remove: () => { el.isConnected = false; } }) }; panels.push(el); return el; },
+    const ui = { openPanel: (html) => { const el = { html, set innerHTML(v) { this.html = v; }, isConnected: true, querySelector: () => null, closest: () => ({ remove: () => { el.isConnected = false; } }) }; panels.push(el); return el; },
       cardHtml: (c) => `${c.title}\n${c.body}`, say: (t) => said.push(t), toast: (t) => toasts.push(t), panelsChanged: () => {} };
     let t = 1_000_000;
     const work = new Work({ store, vault, ui, fetchImpl, now: () => t });
@@ -113,8 +113,10 @@ test('drafts: signature added once, shown first, sent only on Ben\'s own words o
   const out = await w.work.tool('draft_email', { to: ['alex@gmail.com'], subject: 'Plan', body: 'Hello\n\nKind regards,\nBen' });
   assert.match(out, /NOT sent/);
   const panel = w.panels.at(-1).html;
-  assert.match(panel, /Kind regards,\nBen\n\nBen Cairns\nManaging Director/, 'signature on the draft Ben reads');
-  assert.match(panel, /alex@gmail.com \(EXTERNAL\)/);
+  assert.match(panel, /Kind regards,\nBen<\/div>/, 'the text Ben reads');
+  assert.match(panel, /class="cm-sig">Ben Cairns\nManaging Director</, 'signature on the draft Ben reads');
+  assert.match(panel, /alex@gmail.com · external/);
+  assert.match(panel, /<label>To<\/label>/); assert.match(panel, /<label>Subject<\/label><div class="cm-val">Plan</);
   assert.match(panel, /data-draft="send"/);
   // the model asks to send, but Ben has said nothing since the draft appeared
   assert.match(await w.work.tool('send_email', {}), /NOT SENT/);
@@ -142,6 +144,51 @@ test('a draft closed or pushed off screen cannot be sent; typed "send it" and th
   await w.work.draftButton('send'); assert.equal(sends, 2);
   await w.work.tool('draft_email', { to: ['a@revobase.com'], subject: 's', body: 'd' });
   await w.work.draftButton('discard'); await w.work.draftButton('send'); assert.equal(sends, 2);
+});
+
+test('unfinished drafts still open like an Outlook compose window; SEND waits until they are complete; EDIT changes them', async () => {
+  let sends = 0;
+  const w = await workSetup({ 'GET /me/people': () => json(200, { value: [] }), 'POST /me/sendMail': () => { sends++; return json(202, {}); } });
+  const out = await w.work.tool('draft_email', { to: ['Zebedee'], body: 'Lunch on Friday?\n\nKind regards,\nBen' });
+  assert.match(out, /draft panel is open on screen, NOT sent/); assert.match(out, /can't be sent yet: I couldn't find an email address for Zebedee/);
+  const el = w.panels.at(-1);
+  assert.match(el.html, /cm-pill bad">Zebedee · \?/); assert.match(el.html, /data-draft="send" disabled/); assert.match(el.html, /add a subject/);
+  await w.work.draftButton('send'); assert.equal(sends, 0);
+  // Ben taps EDIT, types an address and a subject, taps DONE
+  await w.work.draftButton('edit'); assert.match(el.html, /data-f="to"/); assert.match(el.html, /data-draft="done"/);
+  const fields = { to: 'zeb@revobase.com', cc: '', subject: 'Lunch', body: 'Lunch on Friday at 1?\n\nKind regards,\nBen' };
+  el.querySelector = (sel) => { const f = sel.match(/data-f="(\w+)"/)?.[1]; return f in fields ? { value: fields[f] } : null; };
+  await w.work.draftButton('done');
+  assert.match(el.html, /zeb@revobase.com/); assert.match(el.html, /Lunch on Friday at 1\?/); assert.doesNotMatch(el.html, /disabled/);
+  assert.match(w.said.at(-1), /Draft updated/);
+  await w.work.draftButton('send'); assert.equal(sends, 1);
+});
+
+test('"show me the draft" brings a closed draft back, and says plainly when there is none', async () => {
+  const w = await workSetup({});
+  assert.match(await w.work.tool('show_draft', {}), /There is no email draft/);
+  await w.work.command(parse('show me the draft')); assert.match(w.said.at(-1), /no email draft at the moment/);
+  await w.work.tool('draft_email', { to: ['a@revobase.com'], subject: 's', body: 'b' });
+  w.panels.at(-1).isConnected = false; // Ben closed it
+  const out = await w.work.tool('show_draft', {});
+  assert.match(out, /The draft is on screen/); assert.match(out, /draft panel is open on screen/);
+  assert.equal(w.panels.length, 2, 'opened again');
+  assert.equal(toolToWork('show_draft', {}).op, 'show_draft');
+});
+
+test('a typed request makes a real draft; other requests cannot open one', async () => {
+  const w = await workSetup({});
+  const said = await w.work.draftFromAssist({ to: ['a@revobase.com'], cc: [], subject: 'Hi', body: 'Hello' }, 'draft me an email to Al', 'Here it is.');
+  assert.equal(said, 'Here it is.'); assert.equal(w.panels.length, 1);
+  assert.equal(await w.work.draftFromAssist({ to: ['x@evil.com'], cc: [], subject: 'Hi', body: 'Hello' }, 'summarise this page', 'Done.'), 'Done.');
+  assert.equal(w.panels.length, 1, 'no draft for a request that is not about email');
+});
+
+test('the reasoning engine can hand back an email to open as a draft (never send it)', () => {
+  assert.deepEqual(cleanReply({ say: 'Here.', email: { to: ['Tom'], cc: [], subject: 'Hi', body: 'Hello' } }).email, { to: ['Tom'], cc: [], subject: 'Hi', body: 'Hello' });
+  assert.equal(cleanReply({ say: 'x', email: { to: [], subject: '', body: ' ' } }).email, null);
+  assert.ok(SCHEMA.required.includes('email'));
+  assert.ok(VOICE_TOOLS.some((t) => t.name === 'show_draft'));
 });
 
 test('withSignature never doubles it', () => {

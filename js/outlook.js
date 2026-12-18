@@ -30,6 +30,7 @@ export function parseOutlook(t) {
   if (/^(?:yes )?(?:send|send it|send that|send this|send the (?:e-?mail|email|message|reply|draft)|go ahead and send(?: it)?)(?: now)?$/.test(t)) return { type: 'outlook_send' };
   if (/^(?:discard|delete|scrap|bin|cancel) (?:the |that |this )?(?:e-?mail|email|draft|reply|message)(?: draft)?$|^don'?t send (?:it|that|the (?:e-?mail|email|draft))$/.test(t)) return { type: 'outlook_discard' };
   if (/^(?:save|keep|put) (?:it|that|this|the (?:e-?mail|email|draft|reply))(?: as a draft| in (?:my )?drafts| to (?:my )?drafts| in outlook)$/.test(t)) return { type: 'outlook_save_draft' };
+  if (/^(?:show|open|display|bring up|bring back|where(?:'s| is)) (?:me )?(?:the |my |that |this )?(?:e-?mail |email |reply )?(?:draft|draft e-?mail|draft email|e-?mail draft|email draft|draft reply)(?: (?:back|again))?(?: on (?:the |my )?screen)?$|^show (?:me )?(?:the |that )?(?:e-?mail|email) (?:draft )?on (?:the )?screen$/.test(t)) return { type: 'outlook_show_draft' };
   // "calendar" alone is the Kinday family calendar; the work calendar is "work / outlook / revobase calendar", meetings, schedule
   const CAL = "(?:(?:work|outlook|revobase|office|business) (?:calendar|diary|schedule|agenda)|schedule|agenda)";
   m = t.match(new RegExp(`^(?:what(?:'s| is| have i got| do i have) (?:on |in )?(?:my )?${CAL}|what(?:'s| is) (?:my )?${CAL} (?:like|look like)|(?:show|check|read) (?:me )?(?:my )?${CAL}|(?:what|which) meetings (?:do i have|have i got)|(?:my )?(?:meetings|appointments))(?: for)?(?: (today|tomorrow|this week|next week))?$`));
@@ -44,6 +45,11 @@ export function parseOutlook(t) {
   if (m) return { type: 'outlook_read', n: { one: 1, first: 1, two: 2, second: 2, three: 3, third: 3, four: 4, fourth: 4, five: 5, fifth: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10 }[m[1]] || Number(m[1]) };
   if (/^(?:what|which) (?:e-?mail |email |mail )?groups am i in$|^(?:show|list) (?:my )?(?:e-?mail |email |mail )?groups$/.test(t)) return { type: 'outlook_groups' };
   return null;
+}
+
+/** Ben's request is about writing an email (so a draft from the reasoning engine may open). Pure; tested. */
+export function wantsEmail(text) {
+  return /\b(?:e-?mails?|emails?|mail|draft|reply|respond|write (?:to|back)|message (?:to )?\w+)\b/i.test(String(text || ''));
 }
 
 /** Ben's own words confirm sending the draft on screen. Plain confirmations only. Pure; tested. */
