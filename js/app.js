@@ -2,7 +2,8 @@
 // images, music and reminders open as overlay panels. Offline maths, timers, reminders, memory and spend limits. Everything is kept on this iPhone; OpenAI is the only service it talks to.
 import { Store } from './store.js';
 import { Vault, validPin, looksLikeKey } from './vault.js';
-import { assist, sessionConfig, testKey, OpenAIError } from './openai.js';
+import { assist, sessionConfig, testKey, OpenAIError, NORMAL_TURN } from './openai.js';
+import { NoteTaker, noteTurnDetection, noteText, finishPrompt, cleanSummary } from './notes.js';
 import { REASONING, VOICE, VOICES, EFFORTS, reasoningCost, voiceCost } from './catalog.js';
 import { parse, HELP } from './commands.js';
 import { reminderFromTool, reminderSpeech, whenLabel } from './reminders.js';
@@ -18,7 +19,7 @@ import { Work } from './work.js';
 import { cleanConfig, redirectUri } from './graph.js';
 import { cleanUrl, isKey, KINDAY_ORIGINS } from './kinday.js';
 
-export const VERSION = '0.6.0';
+export const VERSION = '0.7.0';
 const $ = (s) => document.querySelector(s);
 const store = new Store(), vault = new Vault();
 const usd = (n) => '$' + (n || 0).toFixed(n >= 10 ? 2 : n >= 0.01 ? 2 : 3);
@@ -59,7 +60,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) hiddenAt = Date.now();
   else { if (vault.unlocked && hiddenAt && Date.now() - hiddenAt > 15 * 60000) { lockNow(); return; } checkReminders(true); }
 });
-function lockNow() { voice.disconnect(); work.lock(); vault.lock(); start(); }
+function lockNow() { if (notes) finishNotes('', { summarise: false }); voice.disconnect(); work.lock(); vault.lock(); start(); }
 
 // ------------------------------------------------------------------ core and overlay panels (no transcript)
 let core = null;
@@ -78,6 +79,7 @@ function closePanels() { panels.innerHTML = ''; dockCore(); }
 panels.addEventListener('click', (e) => {
   const x = e.target.closest('button.x'); if (x) { x.parentElement.remove(); dockCore(); return; }
   const d = e.target.closest('button[data-draft]'); if (d) work.draftButton(d.dataset.draft); // Ben's own tap on the draft
+  const nb = e.target.closest('button[data-note-act]'); if (nb) noteButton(nb.dataset.noteAct, nb.dataset.id, nb);
 });
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function cardHtml(c, steps = '') {
@@ -191,7 +193,7 @@ function local(c) {
   const say = (t, extra = '') => jarvis(t, extra);
   switch (c.type) {
     case 'help': return jarvis('Here is what I can do.', cardHtml({ title: 'Commands', body: HELP.map((h) => '- ' + h).join('\n') }));
-    case 'stop': window.speechSynthesis?.cancel(); voice.interrupt(); voice.disconnect('Hung up'); return;
+    case 'stop': if (notes) finishNotes('', { summarise: false }); window.speechSynthesis?.cancel(); voice.interrupt(); voice.disconnect('Hung up'); return;
     case 'clear_chat': store.clearHistory(); closePanels(); return greet();
     case 'lock': return lockNow();
     case 'calc': return say(c.text);
@@ -215,6 +217,9 @@ function local(c) {
       store.setSettings(patch); refresh();
       return say(c.value ? `${c.per === 'daily' ? 'Daily' : 'Monthly'} limit set to ${usd(c.value)}.` : 'Spending limits removed.');
     }
+    case 'notes_start': return typedStartNotes();
+    case 'notes_stop': if (notes) finishNotes(); else say('I wasn’t taking notes.'); return;
+    case 'notes_list': return showNotebook();
     case 'play': { playMusic(c.query); return; }
     case 'image': { showImage(c.description); return; }
     case 'search': { showSearch(c.query); return; }
@@ -266,7 +271,7 @@ setInterval(() => checkReminders(false), 1000);
 // ------------------------------------------------------------------ the core pulses with the live audio
 let meterCtx = null, meter = null, meterKind = '';
 function meterFor(st) {
-  const want = st === 'speaking' ? 'out' : st === 'listening' || st === 'hearing' ? 'in' : '';
+  const want = st === 'speaking' ? 'out' : st === 'listening' || st === 'hearing' || st === 'notes' ? 'in' : '';
   if (want === meterKind) return;
   meter?.stop(); meter = null; meterKind = want; core?.setLevel(0);
   const stream = want === 'out' ? voice.remote : want === 'in' ? voice.mic : null;
@@ -306,21 +311,100 @@ async function showSearch(query) {
   finally { if (!voice.connected && !busy) status('TAP TO TALK'); }
 }
 
+// ------------------------------------------------------------------ note-taking ("take notes" … "stop notes")
+// The live voice stops answering and only transcribes; each sentence is added here. "Stop notes" or a tap on the core
+// ends it: the note is kept on this phone (Show my notes), shown with Share and Copy, and the voice summarises it and
+// offers an email draft to Ben (sent only on his own confirmation, as for every email). The screen is kept awake while
+// taking notes, because iPhone stops the microphone when the screen locks or JARVIS goes to the background.
+let notes = null, lastNote = null, wakeLock = null;
+async function keepAwake(on) {
+  try { if (on) wakeLock = await navigator.wakeLock?.request('screen'); else { await wakeLock?.release(); wakeLock = null; } } catch { wakeLock = null; }
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden && notes && !wakeLock) keepAwake(true); });
+function startNotes() {
+  if (notes) return 'Already taking notes. Ben ends them by saying "stop notes".';
+  if (!voice.connected) return 'Live voice is not connected.';
+  notes = new NoteTaker(); notes.reconnects = 0; lastNote = null;
+  voice.setNoteMode(true, noteTurnDetection());
+  keepAwake(true);
+  toast('Taking notes. Keep the screen on. Say “stop notes” or tap the core to finish.');
+  return 'Note-taking is on. Say only "Taking notes." (a few words at most), then stay silent.';
+}
+async function typedStartNotes() {
+  if (!voice.connected) { if (!spendGate()) return; try { await voice.connect(); } catch { return; } }
+  startNotes();
+}
+function noteHeard(text) {
+  if (!notes) return;
+  const r = notes.add(text);
+  if (r.added) status(`TAKING NOTES · ${notes.lines.length}`, 'listening');
+  if (r.stop || r.full) finishNotes(r.full ? 'The note reached its maximum length, so I stopped taking notes.' : '');
+}
+function saveNote(n) { try { return store.saveDictation(n.startedAt.toISOString(), n.title, noteText(n)); } catch (e) { toast('Could not save the notes: ' + e.message); return null; } }
+function noteHtml(saved) {
+  return `${cardHtml({ title: saved.title, body: saved.text.split('\n').slice(2).join('\n') })}<div class="nbtns"><button class="cal" data-note-act="share" data-id="${esc(saved.id)}">Share</button><button class="cal" data-note-act="copy" data-id="${esc(saved.id)}">Copy</button></div>`;
+}
+/** End note-taking: keep the note, show it, and (if the voice is still live and summarise) ask for the summary. */
+function finishNotes(why = '', { summarise = true } = {}) {
+  const n = notes; if (!n) return; notes = null; keepAwake(false);
+  n.end();
+  if (voice.noteMode) voice.setNoteMode(false, NORMAL_TURN);
+  if (voice.connected) status('LISTENING', 'listening');
+  if (why) toast(why);
+  if (!n.lines.length) { if (summarise && voice.connected) voice.sendText('[Interface: note-taking ended with nothing recorded. Tell Ben in a few words.]'); else toast('Nothing was recorded.'); return; }
+  const saved = saveNote(n); lastNote = n;
+  if (saved) openPanel(noteHtml(saved));
+  if (summarise && voice.connected) { const ost = work.outlook.status(); voice.sendText(finishPrompt(n, { saved: saved ? 'on this phone (Show my notes)' : '', me: ost.signedIn ? ost.account : '' })); }
+}
+/** The voice link closed while taking notes (OpenAI ends a live session after 60 minutes): save, reconnect, carry on. */
+async function noteLinkLost(detail) {
+  const n = notes; saveNote(n);
+  if (n.reconnects >= 3 || document.hidden || /quiet|spending|Hung up$/i.test(detail || '')) return finishNotes(document.hidden ? 'Note-taking stopped when JARVIS went to the background. What you said so far is saved.' : 'Note-taking stopped because the voice link closed. What you said so far is saved.', { summarise: false });
+  n.reconnects++; toast('The voice link closed while taking notes. Reconnecting; a few words may be missed.');
+  try { await voice.connect(); if (notes === n) { voice.setNoteMode(true, noteTurnDetection()); } }
+  catch { finishNotes('Could not reconnect, so note-taking stopped. What you said so far is saved.', { summarise: false }); }
+}
+function noteSummary(a) {
+  const n = lastNote; if (!n) return 'There are no finished notes to summarise.';
+  n.summary = cleanSummary(a);
+  const saved = saveNote(n);
+  if (saved) openPanel(noteHtml(saved));
+  return saved ? 'Summary and action items saved with the note and shown on screen.' : 'The summary could not be saved.';
+}
+function showNotebook() {
+  const list = store.notebook;
+  if (!list.length) return jarvis('No notes yet. Say “take notes” and just talk.');
+  jarvis(`You have ${list.length} note${list.length === 1 ? '' : 's'}.`, `<div class="card"><h3>Your notes</h3></div><div class="nlist">${list.map((n) =>
+    `<div class="item"><span>${esc(n.title)}</span><button data-note-act="open" data-id="${esc(n.id)}">Open</button><button data-note-act="delete" data-id="${esc(n.id)}">Delete</button></div>`).join('')}</div>`);
+}
+async function noteButton(act, id, btn) {
+  const n = store.notebook.find((x) => x.id === id); if (!n) return toast('That note is no longer on this phone.');
+  if (act === 'open') { openPanel(noteHtml(n)); return; }
+  if (act === 'delete') { if (confirm(`Delete “${n.title}” from this phone?`)) { store.removeDictation(id); btn.closest('.item')?.remove(); toast('Note deleted.'); } return; }
+  if (act === 'share' && navigator.share) { try { await navigator.share({ title: n.title, text: n.text }); } catch { /* cancelled */ } return; }
+  try { await navigator.clipboard.writeText(n.text); toast('Note copied.'); } catch { toast('Could not copy: select the text in the panel instead.'); }
+}
+
 // ------------------------------------------------------------------ live voice
 const voice = new LiveVoice({
   key: () => vault.key,
   config: () => sessionConfig(store.settings, { persona: store.persona, voice: store.voiceStyle, memory: store.memoryText(), refs: store.refsText() }),
   onState: (st, d) => {
     const look = { connecting: ['CONNECTING', 'thinking'], listening: ['LISTENING', 'listening'], hearing: ['LISTENING', 'listening'], thinking: ['THINKING', 'thinking'],
-      speaking: ['SPEAKING', 'speaking'], working: ['WORKING', 'thinking'], off: ['TAP TO TALK', 'idle'], error: ['VOICE ERROR', 'error'] }[st];
+      speaking: ['SPEAKING', 'speaking'], working: ['WORKING', 'thinking'], off: ['TAP TO TALK', 'idle'], error: ['VOICE ERROR', 'error'],
+      notes: [notes ? `TAKING NOTES · ${notes.lines.length}` : 'TAKING NOTES', 'listening'] }[st];
     if (look) status(...look);
     meterFor(st);
+    if (st === 'off' && notes) noteLinkLost(d);
     if (st === 'error' || (st === 'off' && d && d !== 'Hung up')) { toast(d || 'Voice error'); if (st === 'error') setTimeout(() => !voice.connected && status('TAP TO TALK'), 2500); }
     if (st === 'warn' && d) toast(d);
   },
   onUsage: (u) => { store.addSpend(voiceCost(store.settings.voice_model, u) || 0); refresh(); if (store.cap().level === 'over') { voice.disconnect('Spending limit reached: live voice ended.'); } },
-  onUser: (text, final) => { if (final) work.heardBen(text); }, // Ben's own words, for the email send check only
+  onUser: (text, final) => { if (final) work.heardBen(text); },
+  onNote: (text) => noteHeard(text), // Ben's own words, for the email send check only
   onTool: async (name, a) => {
+    if (name === 'take_notes') return startNotes();
+    if (name === 'save_note_summary') return noteSummary(a);
     const w = await work.tool(name, a); if (w !== null) return w; // Outlook and Kinday
     if (name === 'deep_think') {
       if (store.cap().level === 'over') return 'The spending limit is reached; tell Ben AI answers are paused.';
@@ -351,6 +435,7 @@ const voice = new LiveVoice({
 $('#kb').addEventListener('click', () => { const f = $('#ask'); f.hidden = !f.hidden; if (!f.hidden) $('#q').focus(); });
 $('#talk').addEventListener('click', async () => {
   window.speechSynthesis?.cancel();
+  if (notes && voice.connected) { finishNotes(); return; } // a tap on the core ends note-taking
   if (voice.connected) { voice.disconnect('Hung up'); return; }
   if (!spendGate()) return;
   try { await voice.connect(); } catch { /* reported via onState */ }

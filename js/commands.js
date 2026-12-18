@@ -29,6 +29,7 @@ export const HELP = [
   'CALENDAR (Kinday): "what\'s on my calendar", "what\'s on tomorrow", "what\'s on my calendar on Friday"; live voice can add events.',
   'OUTLOOK: "what\'s on my work calendar tomorrow", "what meetings do I have", "what\'s my next meeting", "check my email", "search my email for invoices", "emails from Sarah", "read email 2", "what groups am I in".',
   'EMAIL: with live voice, "draft an email to Tom about …"; read the draft, then tap SEND or say "send it". Set it up in Settings › OUTLOOK.',
+  'NOTES: "take notes", then just talk: JARVIS stays silent and writes it down. "Stop notes" (or tap the core) saves it, sums it up and can draft an email of it to you. "Show my notes" lists them. Keep the screen on: iPhone stops the mic when it locks.',
   'SPEND: "how much have I spent", "set a daily limit of 2 dollars".',
   '"Clear the chat" starts a fresh conversation. "Lock" locks JARVIS.',
 ];
@@ -38,6 +39,9 @@ export function parse(raw, now = new Date()) {
   const t = clean(raw);
   if (!t) return null;
   if (/^(help|what can you do|commands|show (me )?(the )?commands)$/.test(t)) return { type: 'help' };
+  if (/^(?:start )?(?:take|taking) (?:some )?notes$|^(?:start )?note[- ]taking(?: mode)?$/.test(t)) return { type: 'notes_start' };
+  if (/^(?:stop|end|finish)(?: taking)?(?: the| my)? notes$|^end of(?: my)? notes$|^notes off$/.test(t)) return { type: 'notes_stop' };
+  if (/^(?:show|list|open|read) (?:me )?(?:my |the )?(?:saved |dictated )?notes$|^my notes$/.test(t)) return { type: 'notes_list' };
   if (/^(stop|be quiet|shut up|hang up|end (the )?call|goodbye|bye)$/.test(t)) return { type: 'stop' };
   if (/^(clear|reset|new) (the )?(chat|conversation)$|^start (a )?new (chat|conversation)$/.test(t)) return { type: 'clear_chat' };
   if (/^lock( jarvis| the app)?$/.test(t)) return { type: 'lock' };
