@@ -67,6 +67,16 @@ export class Store {
   get kindayUrl() { return this._get('kinday_url', ''); }
   set kindayUrl(u) { this._set('kinday_url', String(u || '')); }
 
+  // ---- note-taking: the last 20 notes Ben dictated ({ id: start time ISO, title, text }), newest first
+  get notebook() { return this._get('notebook', []); }
+  saveDictation(id, title, text) {
+    const list = this.notebook.filter((n) => n.id !== id);
+    list.unshift({ id: String(id), title: String(title).slice(0, 80), text: String(text).slice(0, 200000) });
+    let used = 0; const kept = list.slice(0, 20).filter((n) => (used += n.text.length) <= 1000000 || n.id === id);
+    this._set('notebook', kept); return kept[0];
+  }
+  removeDictation(id) { this._set('notebook', this.notebook.filter((n) => n.id !== id)); }
+
   // ---- memory notes
   get notes() { return this._get('notes', []); }
   remember(note) {
