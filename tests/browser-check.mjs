@@ -59,7 +59,10 @@ async function run(name, browserType, ctxOpts, { sw = true } = {}) {
   const seen = { tokenCode: null, graphAuth: [], kindayAuth: [] };
   await ctx.route('https://login.microsoftonline.com/**', (route) => {
     const req = route.request(), u = new URL(req.url());
-    if (u.pathname.endsWith('/authorize')) return route.fulfill({ status: 302, headers: { location: `${u.searchParams.get('redirect_uri')}?code=the-code&state=${u.searchParams.get('state')}` } });
+    if (u.pathname.endsWith('/authorize')) { // WebKit can't fulfil a 302 in Playwright: a page that sends the browser back does the same
+      const back = `${u.searchParams.get('redirect_uri')}?code=the-code&state=${encodeURIComponent(u.searchParams.get('state'))}`;
+      return route.fulfill({ status: 200, contentType: 'text/html', body: `<!doctype html><meta http-equiv="refresh" content="0;url=${back.replace(/"/g, '&quot;')}">` });
+    }
     if (req.method() === 'OPTIONS') return route.fulfill({ status: 204, headers: cors });
     seen.tokenCode = new URLSearchParams(req.postData() || '').get('code');
     return jsonReply(route, { access_token: ACCESS, refresh_token: REFRESH, expires_in: 3600 });
