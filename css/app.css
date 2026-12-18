@@ -85,3 +85,7 @@ label.filebtn input{position:absolute;width:1px;height:1px;opacity:0;pointer-eve
 .results li{margin:8px 0}
 .results a{color:var(--cyan2);text-decoration:none;font-weight:600}
 .results span{display:block;color:var(--muted);font-size:12px}
+.draft-actions{display:flex;gap:8px;margin-top:10px}
+.draft-actions button{flex:1;padding:10px 8px;font-size:13px;letter-spacing:.06em}
+#settings textarea{resize:vertical;white-space:pre-wrap}
+button:disabled{opacity:.45}

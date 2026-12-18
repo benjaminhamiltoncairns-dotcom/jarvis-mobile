@@ -1,6 +1,8 @@
 // The OpenAI key, encrypted on the phone with a PIN (PBKDF2-SHA256, 310,000 rounds -> AES-GCM 256).
 // Only the encrypted blob is stored; the key exists in memory only while JARVIS is unlocked, and is sent only to
 // api.openai.com. A wrong PIN fails the AES-GCM check; repeated wrong PINs add a growing wait.
+// Other secrets (the Microsoft sign-in for Outlook, the Kinday key) are sealed with the same PIN-derived AES key
+// (putSecret/getSecret), each with its own IV. The derived key is non-extractable and kept in memory only while unlocked.
 
 const ROUNDS = 310000;
 const enc = new TextEncoder(), dec = new TextDecoder();
@@ -28,27 +30,61 @@ export async function seal(apiKey, pin, crypto = globalThis.crypto) {
 }
 
 export async function open(blob, pin, crypto = globalThis.crypto) {
+  return (await openWithKey(blob, pin, crypto)).apiKey;
+}
+async function openWithKey(blob, pin, crypto) {
   if (!blob || blob.v !== 1) throw new Error('No key saved on this phone.');
   try {
-    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(blob.iv) }, await derive(pin, unb64(blob.salt), crypto), unb64(blob.ct));
-    return dec.decode(pt);
+    const aes = await derive(pin, unb64(blob.salt), crypto);
+    const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(blob.iv) }, aes, unb64(blob.ct));
+    return { apiKey: dec.decode(pt), aes };
   } catch { throw new Error('Wrong PIN.'); }
 }
 
+const SECRET_RE = /^[a-z_]{2,30}$/;
+
 /** Vault stored under jarvis.vault, with the wrong-PIN counter. */
 export class Vault {
-  constructor(storage = globalThis.localStorage, crypto = globalThis.crypto, now = () => Date.now()) { Object.assign(this, { s: storage, crypto, now }); this.key = null; }
+  constructor(storage = globalThis.localStorage, crypto = globalThis.crypto, now = () => Date.now()) { Object.assign(this, { s: storage, crypto, now }); this.key = null; this.aes = null; }
   get blob() { try { return JSON.parse(this.s.getItem('jarvis.vault')); } catch { return null; } }
   get hasKey() { return !!this.blob; }
   get unlocked() { return !!this.key; }
   get _fails() { try { return JSON.parse(this.s.getItem('jarvis.vault_fails')) || { n: 0, at: 0 }; } catch { return { n: 0, at: 0 }; } }
   waitSeconds() { const f = this._fails; return Math.max(0, Math.ceil(lockoutSeconds(f.n) - (this.now() - f.at) / 1000)); }
-  async save(apiKey, pin) { const b = await seal(apiKey, pin, this.crypto); this.s.setItem('jarvis.vault', JSON.stringify(b)); this.key = apiKey.trim(); this.s.removeItem('jarvis.vault_fails'); }
+  async save(apiKey, pin) {
+    const b = await seal(apiKey, pin, this.crypto);
+    this._removeSecrets(); // sealed with the old PIN: they could never be opened again
+    this.s.setItem('jarvis.vault', JSON.stringify(b)); this.s.removeItem('jarvis.vault_fails');
+    ({ apiKey: this.key, aes: this.aes } = await openWithKey(b, pin, this.crypto));
+  }
   async unlock(pin) {
     const w = this.waitSeconds(); if (w > 0) throw new Error(`Too many wrong PINs. Try again in ${w} s.`);
-    try { this.key = await open(this.blob, pin, this.crypto); this.s.removeItem('jarvis.vault_fails'); return true; }
+    try { ({ apiKey: this.key, aes: this.aes } = await openWithKey(this.blob, pin, this.crypto)); this.s.removeItem('jarvis.vault_fails'); return true; }
     catch (e) { const f = this._fails; this.s.setItem('jarvis.vault_fails', JSON.stringify({ n: f.n + 1, at: this.now() })); throw e; }
   }
-  lock() { this.key = null; }
-  remove() { this.s.removeItem('jarvis.vault'); this.s.removeItem('jarvis.vault_fails'); this.key = null; }
+  lock() { this.key = null; this.aes = null; }
+  remove() { this.s.removeItem('jarvis.vault'); this.s.removeItem('jarvis.vault_fails'); this._removeSecrets(); this.key = null; this.aes = null; }
+
+  // ---- other secrets, sealed with the PIN-derived key (stored as jarvis.secret.<name>)
+  hasSecret(name) { return !!this.s.getItem('jarvis.secret.' + name); }
+  async putSecret(name, value) {
+    if (!SECRET_RE.test(name)) throw new Error('bad secret name');
+    if (!value) { this.s.removeItem('jarvis.secret.' + name); return; }
+    if (!this.aes) throw new Error('JARVIS is locked: enter your PIN.');
+    const iv = this.crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await this.crypto.subtle.encrypt({ name: 'AES-GCM', iv }, this.aes, enc.encode(String(value))));
+    this.s.setItem('jarvis.secret.' + name, JSON.stringify({ iv: b64(iv), ct: b64(ct) }));
+  }
+  /** The secret, or '' if none (or it can't be opened). */
+  async getSecret(name) {
+    if (!this.aes) return '';
+    let blob; try { blob = JSON.parse(this.s.getItem('jarvis.secret.' + name)); } catch { return ''; }
+    if (!blob?.iv) return '';
+    try { return dec.decode(await this.crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(blob.iv) }, this.aes, unb64(blob.ct))); } catch { return ''; }
+  }
+  _removeSecrets() {
+    const keys = [];
+    for (let i = 0; i < this.s.length; i++) { const k = this.s.key(i); if (k && k.startsWith('jarvis.secret.')) keys.push(k); }
+    keys.forEach((k) => this.s.removeItem(k));
+  }
 }

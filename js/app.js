@@ -14,8 +14,11 @@ import { findVideo, youtubeSearchUrl } from './music.js';
 import { Core, audioMeter } from './core.js';
 import { generateImage, IMAGE_COST } from './images.js';
 import { searchWeb } from './search.js';
+import { Work } from './work.js';
+import { cleanConfig, redirectUri } from './graph.js';
+import { cleanUrl, isKey, KINDAY_ORIGINS } from './kinday.js';
 
-export const VERSION = '0.5.1';
+export const VERSION = '0.6.0';
 const $ = (s) => document.querySelector(s);
 const store = new Store(), vault = new Vault();
 const usd = (n) => '$' + (n || 0).toFixed(n >= 10 ? 2 : n >= 0.01 ? 2 : 3);
@@ -43,7 +46,7 @@ $('#su-go').addEventListener('click', async () => {
 
 async function unlock() {
   const msg = $('#lk-msg'); msg.textContent = '';
-  try { await vault.unlock($('#lk-pin').value); $('#lk-pin').value = ''; show('app'); refresh(); checkReminders(true); }
+  try { await vault.unlock($('#lk-pin').value); $('#lk-pin').value = ''; show('app'); refresh(); checkReminders(true); finishOutlookSignIn(); }
   catch (e) { msg.textContent = e.message; $('#lk-pin').value = ''; }
 }
 $('#lk-go').addEventListener('click', unlock);
@@ -56,7 +59,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) hiddenAt = Date.now();
   else { if (vault.unlocked && hiddenAt && Date.now() - hiddenAt > 15 * 60000) { lockNow(); return; } checkReminders(true); }
 });
-function lockNow() { voice.disconnect(); vault.lock(); start(); }
+function lockNow() { voice.disconnect(); work.lock(); vault.lock(); start(); }
 
 // ------------------------------------------------------------------ core and overlay panels (no transcript)
 let core = null;
@@ -72,7 +75,10 @@ function openPanel(html) {
   dockCore(); return el.querySelector('.pbody');
 }
 function closePanels() { panels.innerHTML = ''; dockCore(); }
-panels.addEventListener('click', (e) => { const x = e.target.closest('button.x'); if (x) { x.parentElement.remove(); dockCore(); } });
+panels.addEventListener('click', (e) => {
+  const x = e.target.closest('button.x'); if (x) { x.parentElement.remove(); dockCore(); return; }
+  const d = e.target.closest('button[data-draft]'); if (d) work.draftButton(d.dataset.draft); // Ben's own tap on the draft
+});
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 function cardHtml(c, steps = '') {
   if (!c) return steps ? `<div class="card"><div class="steps">${esc(steps)}</div></div>` : '';
@@ -97,6 +103,22 @@ function jarvis(say, extra = '') {
 function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = false; clearTimeout(toast.t); toast.t = setTimeout(() => (el.hidden = true), Math.min(12000, Math.max(3500, t.length * 60))); }
 /** The core's state (colour and pulse) and the small label under it. */
 function status(t, state = 'idle') { $('#state').textContent = t; core?.setState(state); $('#app').dataset.state = state; }
+
+// ------------------------------------------------------------------ Outlook and Kinday (js/work.js)
+const work = new Work({ store, vault, ui: { openPanel, cardHtml, say: (t) => jarvis(t), toast: (t) => toast(t), panelsChanged: () => dockCore(), signIn: () => outlookSignIn() } });
+/** Leave for the Microsoft sign-in; Microsoft sends Ben back here with a code (finished after the PIN). */
+async function outlookSignIn() {
+  try { const url = await work.outlook.beginSignIn(location); voice.disconnect(); toast('Opening the Microsoft sign-in…'); location.assign(url); }
+  catch (e) { toast(e.message); }
+}
+// Back from Microsoft: keep the code in memory only, tidy the address bar, finish once JARVIS is unlocked.
+let msReturn = null;
+{ const q = new URLSearchParams(location.search); if (q.has('state') && (q.has('code') || q.has('error'))) { msReturn = q; history.replaceState(null, '', location.pathname); } }
+async function finishOutlookSignIn() {
+  if (!msReturn || !vault.unlocked) return;
+  const q = msReturn; msReturn = null;
+  try { const st = await work.outlook.finishSignIn(q); jarvis(`Connected to Outlook as ${st.account}.`); } catch (e) { toast(e.message); }
+}
 
 function greet() {
   const h = new Date().getHours(), part = h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening';
@@ -197,6 +219,9 @@ function local(c) {
     case 'image': { showImage(c.description); return; }
     case 'search': { showSearch(c.query); return; }
     case 'close_panels': return closePanels();
+    case 'outlook_signin': case 'outlook_signout': case 'outlook_events': case 'outlook_mail': case 'outlook_read': case 'outlook_groups':
+    case 'outlook_send': case 'outlook_discard': case 'outlook_save_draft': case 'kinday_events':
+      return work.command(c); // typed by Ben: "send it" here is his own word
     default: return askAI(c.raw || '');
   }
 }
@@ -294,7 +319,9 @@ const voice = new LiveVoice({
     if (st === 'warn' && d) toast(d);
   },
   onUsage: (u) => { store.addSpend(voiceCost(store.settings.voice_model, u) || 0); refresh(); if (store.cap().level === 'over') { voice.disconnect('Spending limit reached: live voice ended.'); } },
+  onUser: (text, final) => { if (final) work.heardBen(text); }, // Ben's own words, for the email send check only
   onTool: async (name, a) => {
+    const w = await work.tool(name, a); if (w !== null) return w; // Outlook and Kinday
     if (name === 'deep_think') {
       if (store.cap().level === 'over') return 'The spending limit is reached; tell Ben AI answers are paused.';
       const s = store.settings;
@@ -350,7 +377,20 @@ function renderSettings() {
   $('#s-persona').value = store.persona; $('#s-voice').value = store.voiceStyle;
   $('#s-notes').innerHTML = store.notes.map((n, i) => `<div class="item"><span>${esc(n.text)}</span><button data-note="${i}">Delete</button></div>`).join('') || '<p class="fine">No notes yet.</p>';
   $('#s-refs').innerHTML = store.refs.map((r, i) => `<div class="item"><span>${esc(r.name)} (${r.text.length} characters)</span><button data-ref="${i}">Remove</button></div>`).join('') || '<p class="fine">No background files yet.</p>';
+  const ol = store.outlook;
+  $('#s-ol-client').value = ol.clientId; $('#s-ol-tenant').value = ol.tenant; $('#s-ol-shared').value = ol.shared; $('#s-ol-sig').value = ol.signature;
+  $('#s-ol-redirect').textContent = redirectUri(location);
+  $('#s-kin-url').value = store.kindayUrl; $('#s-kin-key').value = '';
+  renderWorkState();
   $('#s-rem').innerHTML = store.reminders.map((r) => `<div class="item"><span>${esc(r.text)} · ${esc(whenLabel(r.due))}</span><button data-rem="${esc(r.id)}">Cancel</button></div>`).join('') || '<p class="fine">No reminders.</p>';
+}
+/** Connection states in Settings › OUTLOOK and KINDAY (leaves what Ben is typing alone). */
+function renderWorkState() {
+  const ost = work.outlook.status();
+  $('#s-ol-state').textContent = ost.signedIn ? `connected · ${ost.account}` : ost.configured ? 'not signed in' : 'not set up';
+  $('#s-ol-signout').disabled = !ost.signedIn;
+  $('#s-kin-key').placeholder = vault.hasSecret('kinday_key') ? 'Saved. Paste a new key to replace it' : 'kdy_…';
+  $('#s-kin-state').textContent = store.kindayUrl && vault.hasSecret('kinday_key') ? 'connected' : 'not connected';
 }
 $('#open-settings').addEventListener('click', () => { renderSettings(); $('#settings').hidden = false; });
 $('#close-settings').addEventListener('click', () => { $('#settings').hidden = true; refresh(); });
@@ -399,6 +439,27 @@ $('#s-notify').addEventListener('click', async () => {
   if (!window.Notification) return toast('Notifications need JARVIS on your home screen (Share › Add to Home Screen).');
   const p = await Notification.requestPermission(); toast(p === 'granted' ? 'Notifications on: reminders show while JARVIS is open in the background.' : 'Notifications are off.');
 });
+function saveOutlookSettings() {
+  try {
+    const c = cleanConfig({ clientId: $('#s-ol-client').value, tenant: $('#s-ol-tenant').value, shared: $('#s-ol-shared').value, signature: $('#s-ol-sig').value });
+    store.setOutlook(c); renderWorkState(); toast('Outlook settings saved.'); return true;
+  } catch (e) { toast(e.message); return false; }
+}
+$('#s-ol-save').addEventListener('click', saveOutlookSettings);
+$('#s-ol-signin').addEventListener('click', () => { if (saveOutlookSettings()) outlookSignIn(); });
+$('#s-ol-signout').addEventListener('click', async () => { await work.outlook.signOut(); work.lock(); renderWorkState(); toast('Signed out of Outlook on this phone.'); });
+$('#s-kin-save').addEventListener('click', async () => {
+  let url;
+  try { url = cleanUrl($('#s-kin-url').value); } catch (e) { return toast(`The Kinday address ${e.message}.`); }
+  if (url && !KINDAY_ORIGINS.includes(url)) return toast(`This app can only reach Kinday at ${KINDAY_ORIGINS.join(' or ')}. Another address needs an app update.`);
+  const key = $('#s-kin-key').value.trim();
+  if (key && !isKey(key)) return toast("That doesn't look like a Kinday Jarvis key (it starts with kdy_).");
+  store.kindayUrl = url;
+  if (key) await vault.putSecret('kinday_key', key);
+  $('#s-kin-key').value = ''; renderWorkState();
+  toast(url && vault.hasSecret('kinday_key') ? 'Kinday connected. Try “what’s on my calendar tomorrow”.' : 'Kinday settings saved; add the address and key to connect.');
+});
+$('#s-kin-clear').addEventListener('click', async () => { store.kindayUrl = ''; await vault.putSecret('kinday_key', ''); $('#s-kin-url').value = ''; renderWorkState(); toast('Kinday disconnected on this phone.'); });
 $('#s-test').addEventListener('click', async () => { try { await testKey(vault.key); toast('The key works.'); } catch (e) { toast(e.message); } });
 $('#s-rekey').addEventListener('click', () => { if (confirm('Enter the key again and choose a new PIN?')) { voice.disconnect(); vault.remove(); $('#settings').hidden = true; start(); } });
 $('#s-lock').addEventListener('click', () => { $('#settings').hidden = true; lockNow(); });

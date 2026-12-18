@@ -61,6 +61,12 @@ export class Store {
   get voiceStyle() { return this._get('voice', DEFAULT_VOICE); }
   set voiceStyle(t) { this._set('voice', String(t || '').slice(0, 4000)); }
 
+  // ---- Outlook settings (not secret: the Microsoft sign-in itself is sealed in the vault) and the Kinday address
+  get outlook() { return { clientId: '', tenant: '', shared: '', signature: '', account: null, ...this._get('outlook', {}) }; }
+  setOutlook(patch) { const v = { ...this.outlook, ...patch }; this._set('outlook', v); return v; }
+  get kindayUrl() { return this._get('kinday_url', ''); }
+  set kindayUrl(u) { this._set('kinday_url', String(u || '')); }
+
   // ---- memory notes
   get notes() { return this._get('notes', []); }
   remember(note) {

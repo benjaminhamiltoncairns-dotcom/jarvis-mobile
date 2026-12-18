@@ -33,13 +33,26 @@ Updates arrive by themselves: JARVIS fetches every file fresh and reloads on the
 - **Music**: "play Mr Brightside" or "put on some jazz" (typed or in live voice) shows a Play button that opens the
   exact video in the YouTube app (found with a quick web search, about a cent). iPhone web apps can't start playback
   in another app by themselves, so it's one tap. Offline or at the spend limit, the button opens YouTube's results.
+- **Kinday (family calendar)**: "what's on my calendar", "what's on tomorrow", "what's on my calendar on Friday";
+  live voice can add events (it reads them back and waits for your yes). Reads include calendars you've hidden in
+  Kinday. Settings › KINDAY: the Kinday address and your Jarvis key (`kdy_…`, from Kinday › Settings › Jarvis assistant).
+- **Work Outlook**: "what's on my work calendar tomorrow", "what meetings do I have", "what's my next meeting", "check
+  my email", "search my email for …", "emails from …", "read email 2", "what groups am I in"; live voice can also add
+  calendar events and **draft emails**. A draft opens as a panel (outside addresses marked EXTERNAL) with SEND, SAVE TO
+  DRAFTS and DISCARD. It is sent only when you tap SEND, type "send it", or say "send it" in live voice (JARVIS checks
+  your own transcribed words, not the AI's). Your **signature** (Settings › OUTLOOK, plain text) is added to every draft:
+  Microsoft never adds the Outlook signature to mail sent through Graph and can't read it.
 - **Spending limits** (daily and monthly, estimates): AI answers pause at 100%; local commands keep working.
 
 ## Privacy and security
 
 - The OpenAI key is encrypted on the phone with your PIN (PBKDF2-SHA256 → AES-GCM) and only ever sent to
   `api.openai.com`. JARVIS locks after 15 minutes in the background; wrong PINs add a growing wait.
-- The page's Content Security Policy only allows connections to OpenAI. Nothing is sent to GitHub or anywhere else.
+- The page's Content Security Policy only allows connections to OpenAI, Microsoft sign-in and Graph
+  (`login.microsoftonline.com`, `graph.microsoft.com`) and the Kinday address in `js/kinday.js`. Nothing is sent to
+  GitHub or anywhere else.
+- The Microsoft sign-in (refresh token) and the Kinday key are sealed with the same PIN as the OpenAI key, sent only to
+  Microsoft and Kinday, and never logged. Emails and calendar text are treated as untrusted by the AI.
 - Memory, laptop files, reminders and spend history stay in the phone's storage for this app. **Settings › Erase everything** removes them.
 - This repo is public and contains code only: never commit keys, notes or personal files.
 
@@ -49,6 +62,19 @@ Updates arrive by themselves: JARVIS fetches every file fresh and reloads on the
 - Reminders only ring while the app is open; use Add to iPhone Calendar for anything important.
 - Web pages open in Safari instead of in panels.
 - The phone and the laptop JARVIS keep separate memory and settings.
+- Outlook: Microsoft keeps a phone web app signed in for 24 hours at most, so you'll need to tap Sign in (or say
+  "sign in to Outlook") about once a day. It's usually one tap, because Microsoft remembers you.
+- Kinday: only the address in `js/kinday.js` (and Kinday's own allow-list) works; a new address needs an app update.
+
+## Outlook setup (once, about 3 minutes; uses the laptop's Entra app)
+
+1. https://entra.microsoft.com › App registrations › **JARVIS** › **Authentication** › **Add a platform** ›
+   **Single-page application**. Redirect URI: `https://benjaminhamiltoncairns-dotcom.github.io/jarvis-mobile/`
+   (Settings › OUTLOOK on the phone shows the exact address). **Configure**. Keep the laptop's `http://localhost` entry.
+2. Nothing else changes in Entra: same permissions and admin consent as the laptop.
+3. On the phone: Settings › OUTLOOK: the same **Application (client) ID** and **tenant** (e.g. `revobase.com`) as in the
+   laptop's Model Lab, optional shared mailboxes and your signature, then **Sign in to Outlook**. Microsoft's sign-in
+   opens; afterwards JARVIS asks for your PIN and says "Connected to Outlook".
 
 ## One-time GitHub setting
 

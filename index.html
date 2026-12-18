@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' https://api.openai.com; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self'; connect-src 'self' https://api.openai.com https://login.microsoftonline.com https://graph.microsoft.com https://revobase-development.vercel.app; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; object-src 'none'; base-uri 'none'; form-action 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="theme-color" content="#050b14">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -14,8 +14,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" href="icons/icon-192.png">
-  <link rel="stylesheet" href="css/app.css?v=0.5.1">
-  <script type="module" src="js/app.js?v=0.5.1"></script>
+  <link rel="stylesheet" href="css/app.css?v=0.6.0">
+  <script type="module" src="js/app.js?v=0.6.0"></script>
 </head>
 <body>
   <!-- First run: OpenAI key + PIN -->
@@ -90,12 +90,28 @@
       <label class="filebtn">Load files from the laptop<input id="s-files" type="file" accept=".txt,text/plain" multiple></label>
       <div id="s-refs"></div>
       <button id="s-export">Save memory.txt for the laptop</button>
+      <h4>OUTLOOK <small id="s-ol-state"></small></h4>
+      <p class="fine">Your work calendar and email through Microsoft 365, with the same “JARVIS” app in Entra as the laptop. Once, in Entra › the app › Authentication › Add a platform › Single-page application, add this address: <b id="s-ol-redirect"></b></p>
+      <label>Application (client) ID<input id="s-ol-client" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="1a2b3c4d-…"></label>
+      <label>Tenant ID or domain<input id="s-ol-tenant" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="revobase.com"></label>
+      <label>Shared mailboxes (optional, comma separated)<input id="s-ol-shared" type="text" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+      <label>Email signature (plain text, added to every email JARVIS drafts)<textarea id="s-ol-sig" rows="4" spellcheck="false"></textarea></label>
+      <button id="s-ol-save">Save Outlook settings</button>
+      <button id="s-ol-signin" class="primary">Sign in to Outlook</button>
+      <button id="s-ol-signout">Sign out of Outlook</button>
+      <p class="fine">The sign-in is locked with your PIN on this iPhone and used only with Microsoft. Microsoft keeps a phone web app signed in for a day, so expect to tap Sign in about once a day. Emails are only sent after you read the draft and tap SEND or say “send it”.</p>
+      <h4>KINDAY <small id="s-kin-state"></small></h4>
+      <label>Kinday address<input id="s-kin-url" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://…"></label>
+      <label>Jarvis key<input id="s-kin-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="kdy_…"></label>
+      <button id="s-kin-save">Save Kinday</button>
+      <button id="s-kin-clear">Disconnect Kinday</button>
+      <p class="fine">Make the key in Kinday › Settings › Jarvis assistant. It is locked with your PIN on this iPhone and lets JARVIS read your calendars (hidden ones too) and add events; it can't change or delete anything.</p>
       <h4>SECURITY</h4>
       <button id="s-test">Test the OpenAI key</button>
       <button id="s-rekey">Change key or PIN</button>
       <button id="s-lock">Lock now</button>
       <button id="s-wipe" class="danger">Erase everything on this phone</button>
-      <p class="fine">JARVIS Lite <span id="s-ver"></span>. Your key, memory and reminders stay on this iPhone. Questions and your voice go to OpenAI only while you use them.</p>
+      <p class="fine">JARVIS Lite <span id="s-ver"></span>. Your keys, memory and reminders stay on this iPhone. Questions and your voice go to OpenAI only while you use them; calendar and email requests go only to Microsoft and Kinday.</p>
     </div>
   </section>
   <div id="toast" role="status" hidden></div>
