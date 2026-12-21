@@ -129,7 +129,7 @@ export function partialCard(text) {
 /** Read a streamed reply (server-sent events). onProgress(step, extra): thinking | searching | writing. */
 export async function readStream(r, onProgress) {
   const reader = r.body.getReader(), td = new TextDecoder();
-  let buf = '', text = '', final = null, lastCard = 0, step = '';
+  let buf = '', text = '', final = null, lastCard = 0, step = '', thought = '', lastThought = 0;
   const say = (st, extra) => { if (st !== step || extra) { step = st; try { onProgress(st, extra); } catch { /* */ } } };
   for (;;) {
     const { value, done } = await reader.read();
@@ -143,7 +143,15 @@ export async function readStream(r, onProgress) {
       let ev; try { ev = JSON.parse(data); } catch { continue; }
       const t = ev.type || '';
       if (t === 'response.created' || (t === 'response.output_item.added' && ev.item?.type === 'reasoning')) say('thinking');
-      else if (t.startsWith('response.web_search_call')) say('searching');
+      else if (/reasoning_summary_text\.delta$/.test(t)) { // the model's own short summary of its thinking
+        thought += ev.delta || '';
+        const now = Date.now();
+        if (now - lastThought > 200) { lastThought = now; say('thinking', { thought: thought.slice(-2000) }); }
+      } else if (/reasoning_summary_part\.added$/.test(t) && thought) thought += '\n\n';
+      else if (t === 'response.output_item.done' && ev.item?.type === 'web_search_call') {
+        const q = ev.item.action?.query || (Array.isArray(ev.item.action?.queries) ? ev.item.action.queries[0] : '');
+        say('searching', q ? { query: String(q).slice(0, 120) } : undefined);
+      } else if (t.startsWith('response.web_search_call')) say('searching');
       else if (t === 'response.output_text.delta') {
         text += ev.delta || '';
         const now = Date.now();
@@ -156,7 +164,31 @@ export async function readStream(r, onProgress) {
   return final;
 }
 
-/** Ask the reasoning model. opts: {key, settings, persona, memory, history, utterance, onProgress, fetchImpl}. */
+// How hard to think (same rules as the laptop's app/assist.js): the live voice passes a depth with deep_think, and
+// typed or spoken words such as "think hard" or "take your time" ask for deep.
+const EFFORT_ORDER = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+const DEEP_RE = /\b(think (?:hard|harder|carefully|deeply|it through)|take your time|deep (?:think|dive|analysis)|in depth|step by step|work (?:it )?out carefully|reason (?:it )?through|analy[sz]e (?:this|it) (?:properly|thoroughly)|thorough(?:ly)?)\b/i;
+const QUICK_RE = /^(?:quick(?:ly)?|briefly|in a word|just tell me)\b/i;
+/** 'quick' | 'standard' | 'deep' from Ben's words. Pure; tested. */
+export function depthFor(utterance) {
+  const u = String(utterance || '');
+  return DEEP_RE.test(u) ? 'deep' : QUICK_RE.test(u.trim()) ? 'quick' : 'standard';
+}
+/** quick = low (never above the setting), deep = at least high (never below it), standard = the setting. Pure; tested. */
+export function effortFor(base, depth) {
+  const i = EFFORT_ORDER.indexOf(base);
+  if (i < 0) return base;
+  return depth === 'quick' ? EFFORT_ORDER[Math.min(i, 1)] : depth === 'deep' ? EFFORT_ORDER[Math.max(i, 3)] : base;
+}
+/** The heading of the latest thinking step, for the label under the core ("CHECKING THE GRANT RULES"). Pure; tested. */
+export function thoughtHead(text) {
+  const heads = [...String(text || '').matchAll(/\*\*([^*\n]{2,80})\*\*/g)].map((m) => m[1].trim());
+  const h = heads.length ? heads[heads.length - 1] : String(text || '').replace(/[*_`#]/g, '').trim().split(/[.!?\n]/)[0];
+  const up = h.replace(/\s+/g, ' ').trim().toUpperCase();
+  return up.length > 34 ? up.slice(0, 33).replace(/\s+\S*$/, '') + '…' : up;
+}
+
+/** Ask the reasoning model. opts: {key, settings, persona, memory, history, utterance, depth, onProgress, fetchImpl}. */
 export async function assist(opts) {
   const { key, settings: s, utterance } = opts;
   const fetchImpl = opts.fetchImpl || fetch.bind(globalThis);
@@ -165,12 +197,14 @@ export async function assist(opts) {
   for (const h of (opts.history || []).slice(-8)) if (h && (h.role === 'user' || h.role === 'assistant')) input.push({ role: h.role, content: String(h.content).slice(0, 800) });
   input.push({ role: 'user', content: String(utterance).slice(0, 1500) });
 
-  let effort = s.effort, tool = s.web_search ? 'web_search' : null, strict = true, data;
+  const depth = opts.depth && opts.depth !== 'standard' ? opts.depth : depthFor(utterance);
+  let effort = s.effort ? effortFor(s.effort, depth) : s.effort, summary = !!effort && effort !== 'none', tool = s.web_search ? 'web_search' : null, strict = true, data;
+  const maxTokens = depth === 'deep' ? Math.max(s.max_tokens || 0, 16000) : s.max_tokens; // room to think
   const t0 = Date.now();
-  for (let attempt = 0; attempt < 5; attempt++) {
-    const body = { model: s.model, input, max_output_tokens: s.max_tokens, store: false,
+  for (let attempt = 0; attempt < 7; attempt++) {
+    const body = { model: s.model, input, max_output_tokens: maxTokens, store: false,
       text: { format: strict ? { type: 'json_schema', name: 'jarvis_reply', strict: true, schema: SCHEMA } : { type: 'json_object' } } };
-    if (effort) body.reasoning = { effort };
+    if (effort) body.reasoning = summary ? { effort, summary: 'auto' } : { effort };
     if (tool) body.tools = [{ type: tool }];
     if (opts.onProgress) body.stream = true;
     let r;
@@ -180,6 +214,7 @@ export async function assist(opts) {
     if (r.ok) { data = opts.onProgress && /event-stream/.test(r.headers?.get?.('content-type') || '') ? await readStream(r, opts.onProgress) : await r.json(); break; }
     let detail = ''; try { detail = (await r.json())?.error?.message || ''; } catch { /* */ }
     const low = detail.toLowerCase();
+    if (r.status === 400 && summary && /summary/.test(low)) { summary = false; continue; } // not offered: think without showing it
     if (r.status === 400 && effort && /reasoning|effort/.test(low)) { effort = null; continue; }
     if (r.status === 400 && tool === 'web_search' && /web_search|tool/.test(low)) { tool = 'web_search_preview'; continue; }
     if (r.status === 400 && tool && /web_search|tool/.test(low)) { tool = null; continue; }
@@ -190,7 +225,7 @@ export async function assist(opts) {
   const { text, sources, searches } = parseResponse(data);
   if (!text) throw new OpenAIError(data.incomplete_details?.reason === 'max_output_tokens' ? 'The model used its whole token budget thinking. Lower the effort in Settings.' : 'The model gave no answer.', 502);
   let obj; try { obj = JSON.parse(text); } catch { obj = { say: text.slice(0, 400) }; }
-  return { reply: cleanReply(obj, sources), meta: { ms: Date.now() - t0, usage: data.usage || {}, searches } };
+  return { reply: cleanReply(obj, sources), meta: { ms: Date.now() - t0, usage: data.usage || {}, searches, depth, effort } };
 }
 
 // ------------------------------------------------------------------ live voice (WebRTC, Realtime API)
@@ -198,6 +233,8 @@ export const VOICE_INSTRUCTIONS = `You are J.A.R.V.I.S., Ben's voice assistant, 
 sentences unless he asks for more. Never read out URLs, code or markdown.
 - Answer general questions yourself, conversationally.
 - Call deep_think for anything that needs current facts from the internet, careful reasoning or a long explanation.
+  Set its depth: "deep" for multi-step analysis, maths, plans, comparisons and decisions, or when Ben says "think hard"
+  or "take your time"; "quick" for a simple fact; otherwise "standard".
   Say a short filler like "One moment" first, then speak the result naturally. Its card appears on Ben's screen.
 - Ben's screen shows only the JARVIS core, no transcript. Use show_image when he asks to see a picture of something, show_search_results when he asks to search for
   something or wants links,
@@ -228,7 +265,8 @@ export const TRANSCRIBE_MODEL = 'gpt-transcribe';
 
 export const VOICE_TOOLS = [
   { type: 'function', name: 'deep_think', description: 'Careful answer with web search; shows a card on screen. Use for current facts, numbers, news, detailed explanations.',
-    parameters: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] } },
+    parameters: { type: 'object', properties: { question: { type: 'string' },
+      depth: { type: 'string', enum: ['quick', 'standard', 'deep'], description: 'How hard to think. deep: analysis, maths, plans, comparisons, decisions, or "think hard" (slower, costs more). quick: a simple fact. Otherwise standard.' } }, required: ['question'] } },
   { type: 'function', name: 'set_reminder', description: 'Set a reminder or timer on the phone.',
     parameters: { type: 'object', properties: { text: { type: 'string' }, time: { type: 'string', description: '24-hour HH:MM local' }, date: { type: 'string', description: 'YYYY-MM-DD or "tomorrow"' }, in_minutes: { type: 'number' }, minutes_before: { type: 'number' } }, required: ['text'] } },
   { type: 'function', name: 'calculate', description: 'Exact arithmetic or unit conversion, e.g. "15% of 240", "5 miles in km".',

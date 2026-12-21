@@ -18,6 +18,9 @@ Updates arrive by themselves: JARVIS fetches every file fresh and reloads on the
 - **The JARVIS core, like the laptop**: no chat transcript. Tap the core to talk, tap again to hang up (it also hangs up
   after 3 quiet minutes). It changes colour with its state (cyan ready, green listening, amber thinking) and pulses
   with your voice and its own. Cards, pictures, music and reminders open as panels over it ("close the panels").
+- **Thinking depth**: say "think hard about …" or "take your time …" (or the live voice decides) for a deeper, slower
+  answer (high effort); "quick, …" for a fast one. While it thinks, the label under the core shows the step it is on
+  ("COMPARING TARIFFS") and its web searches.
 - **Typing** is still there behind the keyboard button; answers are spoken, with a panel when there's something to see.
 - **Web search**: answers search the web when needed (Settings › Search the web). "Search for …" also opens a panel of
   results to tap (the pages OpenAI's web search cited).
