@@ -6,8 +6,8 @@ import { parse } from '../js/commands.js';
 import { Store } from '../js/store.js';
 import { Vault } from '../js/vault.js';
 import { Outlook, signInDue, authorizeUrl, redirectUri, cleanConfig, withSignature, SCOPES } from '../js/graph.js';
-import { KINDAY_ORIGINS, listEvents, addEvent } from '../js/kinday.js';
-import { Work, toolToWork, calendarOwners } from '../js/work.js';
+import { KINDAY_ORIGINS, calendarOwners, listEvents, addEvent } from '../js/kinday.js';
+import { Work, toolToWork } from '../js/work.js';
 import { VOICE_TOOLS, sessionConfig, cleanReply, SCHEMA } from '../js/openai.js';
 import { DEFAULTS } from '../js/store.js';
 

@@ -19,7 +19,7 @@ import { Work } from './work.js';
 import { cleanConfig, redirectUri, signInDue } from './graph.js';
 import { cleanUrl, isKey, KINDAY_ORIGINS } from './kinday.js';
 
-export const VERSION = '0.8.2';
+export const VERSION = '0.8.3';
 const $ = (s) => document.querySelector(s);
 const store = new Store(), vault = new Vault();
 const usd = (n) => '$' + (n || 0).toFixed(n >= 10 ? 2 : n >= 0.01 ? 2 : 3);
