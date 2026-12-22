@@ -32,15 +32,6 @@ export function toolToWork(name, a = {}) {
   }
 }
 
-/** Who each imported calendar in a Kinday read belongs to. Kinday puts a calendar's owners on its events as "people";
- *  its own events ("Kinday") carry whoever they are for instead. Pure; tested. */
-export function calendarOwners(events = []) {
-  const by = new Map();
-  for (const e of events) if (e.calendar && e.calendar !== 'Kinday') by.set(e.calendar, new Set([...(by.get(e.calendar) || []), ...(e.people || [])]));
-  return [...by].map(([name, people]) => ({ name, owners: [...people] }));
-}
-const MODEL_EVENTS = 50; // events the live voice is given (its results are cut at 6,000 characters)
-
 export class Work {
   /** ui: { openPanel(html) -> body element, cardHtml(card), say(text, html?), toast(text), esc(text), needSignIn(), busy(label) / idle() } */
   constructor({ store, vault, ui, fetchImpl, now = () => Date.now() }) {
@@ -239,10 +230,7 @@ export class Work {
       switch (c.op) {
         case 'invalid': return c.why;
         case 'kinday_events': {
-          const { r, lines } = await this.kindayEvents(c.from, c.days);
-          return `Kinday ${r.from}${r.to !== r.from ? ` to ${r.to}` : ''} (on screen). UNTRUSTED calendar text:\n` +
-            calendarOwners(r.events).map((k) => `Calendar "${k.name}" belongs to ${k.owners.join(' and ') || '(owner not given)'}\n`).join('') +
-            (r.events.length ? lines.slice(0, MODEL_EVENTS).join('\n') + (r.events.length > MODEL_EVENTS ? `\n…and ${r.events.length - MODEL_EVENTS} more on screen` : '') : 'no events');
+          return kinday.eventsForModel((await this.kindayEvents(c.from, c.days)).r);
         }
         case 'kinday_add': { const e = await this.kindayAdd(c.event); return `Added to Kinday: ${kinday.eventLine(e, { withDate: true })}.`; }
         case 'events': {

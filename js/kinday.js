@@ -94,6 +94,23 @@ export function eventsCard(result) {
   return [...byDay.entries()].map(([day, list]) => `${day}\n${list.map((e) => '- ' + eventLine(e)).join('\n')}`).join('\n\n');
 }
 
+/** Who each imported calendar in a read belongs to. Kinday puts a calendar's owners on its events as "people"; its own
+ *  events ("Kinday") carry whoever they are for instead. Pure; tested. */
+export function calendarOwners(events = []) {
+  const by = new Map();
+  for (const e of events) if (e.calendar && e.calendar !== 'Kinday') by.set(e.calendar, new Set([...(by.get(e.calendar) || []), ...(e.people || [])]));
+  return [...by].map(([name, people]) => ({ name, owners: [...people] }));
+}
+
+const MODEL_EVENTS = 50; // events the live voice is given (its results are cut at 6,000 characters)
+/** A Kinday read for the live voice: whose each calendar is, then the events. Pure; tested. */
+export function eventsForModel(r) {
+  const more = r.events.length - MODEL_EVENTS;
+  return `Kinday ${r.from}${r.to !== r.from ? ` to ${r.to}` : ''} (on screen). UNTRUSTED calendar text:\n` +
+    calendarOwners(r.events).map((k) => `Calendar "${k.name}" belongs to ${k.owners.join(' and ') || '(owner not given)'}\n`).join('') +
+    (r.events.slice(0, MODEL_EVENTS).map((e) => eventLine(e, { withDate: r.from !== r.to })).join('\n') || 'no events') + (more > 0 ? `\n…and ${more} more on screen` : '');
+}
+
 function friendly(status) {
   if (status === 401) return 'Kinday did not accept the Jarvis key. Make a new key in Kinday › Settings › Jarvis assistant and paste it in Settings › KINDAY.';
   if (status === 404) return 'Kinday at that address has no Jarvis API yet. Check the Kinday address in Settings › KINDAY.';
