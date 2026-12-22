@@ -65,8 +65,10 @@ Updates arrive by themselves: JARVIS fetches every file fresh and reloads on the
 - Reminders only ring while the app is open; use Add to iPhone Calendar for anything important.
 - Web pages open in Safari instead of in panels.
 - The phone and the laptop JARVIS keep separate memory and settings.
-- Outlook: Microsoft keeps a phone web app signed in for 24 hours at most, so you'll need to tap Sign in (or say
-  "sign in to Outlook") about once a day. It's usually one tap, because Microsoft remembers you.
+- Outlook: Microsoft keeps a phone web app signed in for 24 hours at most, so it needs renewing about
+  once a day. When it is due, the PIN screen offers **Renew Outlook's daily sign-in first**: usually one tap, because
+  Microsoft remembers you. Enter your PIN straight after (Microsoft allows about a minute). If it runs out while you are
+  using JARVIS, a Sign in button opens on screen.
 - Kinday: only the address in `js/kinday.js` (and Kinday's own allow-list) works; a new address needs an app update.
 
 ## Outlook setup (once, about 3 minutes; uses the laptop's Entra app)

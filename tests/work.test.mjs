@@ -5,9 +5,9 @@ import fs from 'node:fs';
 import { parse } from '../js/commands.js';
 import { Store } from '../js/store.js';
 import { Vault } from '../js/vault.js';
-import { Outlook, authorizeUrl, redirectUri, cleanConfig, withSignature, SCOPES } from '../js/graph.js';
+import { Outlook, signInDue, authorizeUrl, redirectUri, cleanConfig, withSignature, SCOPES } from '../js/graph.js';
 import { KINDAY_ORIGINS, listEvents, addEvent } from '../js/kinday.js';
-import { Work, toolToWork } from '../js/work.js';
+import { Work, toolToWork, calendarOwners } from '../js/work.js';
 import { VOICE_TOOLS, sessionConfig, cleanReply, SCHEMA } from '../js/openai.js';
 import { DEFAULTS } from '../js/store.js';
 
@@ -251,4 +251,31 @@ test('the CSP allows exactly OpenAI, Microsoft sign-in, Graph and the Kinday add
   const html = fs.readFileSync('index.html', 'utf8');
   const connect = html.match(/connect-src ([^;]+);/)[1].split(/\s+/);
   assert.deepEqual(connect.sort(), ["'self'", 'https://api.openai.com', 'https://graph.microsoft.com', 'https://login.microsoftonline.com', ...KINDAY_ORIGINS].sort());
+});
+
+test('Kinday tells the live voice whose calendar each one is, and more than the first 8 events', async () => {
+  const ev = (i, calendar, people) => ({ title: `Event ${i}`, startDate: '2026-12-22', startTime: '09:00', endTime: '10:00', calendar, people });
+  const events = [...Array.from({ length: 9 }, (_, i) => ev(i, 'Work', ['Ben'])), ev(9, 'Shifts', ['Alex', 'Sam']), ev(10, 'Kinday', ['Ben']), ev(11, 'Bank holidays', [])];
+  assert.deepEqual(calendarOwners(events), [{ name: 'Work', owners: ['Ben'] }, { name: 'Shifts', owners: ['Alex', 'Sam'] }, { name: 'Bank holidays', owners: [] }]);
+  const mem = new Mem(), store = new Store(mem), vault = await unlockedVault(mem);
+  store.kindayUrl = KINDAY_ORIGINS[0]; await vault.putSecret('kinday_key', KDY);
+  const work = new Work({ store, vault, fetchImpl: async () => json(200, { from: '2026-12-22', to: '2026-12-22', events }), ui: { openPanel: () => {}, cardHtml: () => '', say: () => {}, toast: () => {} } });
+  const out = await work.tool('kinday_events', {});
+  assert.match(out, /Calendar "Work" belongs to Ben\n/); assert.match(out, /Calendar "Shifts" belongs to Alex and Sam\n/);
+  assert.match(out, /Event 9 for Alex, Sam \(Shifts\)/); assert.match(out, /Event 11/);
+});
+
+test('the daily Outlook sign-in: due after 20 hours or once expired, and an expiry shows a button, not just a message', async () => {
+  const st = { configured: true, signedIn: true, account: 'ben@x.com' }, now = 1e12, h = 3600000;
+  assert.equal(signInDue(st, now - h, now), false); assert.equal(signInDue(st, now - 21 * h, now), true);
+  assert.equal(signInDue({ ...st, signedIn: false }, now - h, now), true);
+  assert.equal(signInDue({ ...st, account: '' }, 0, now), false, 'signed out by Ben himself');
+  const mem = new Mem(), store = new Store(mem), vault = await unlockedVault(mem);
+  store.setOutlook({ clientId: CLIENT, tenant: 'revobase.com', account: { username: 'ben@revobase.com' } }); await vault.putSecret('ms_refresh', REFRESH);
+  const { fetchImpl } = fakeMicrosoft({ token: () => json(400, { error: 'invalid_grant', error_description: 'AADSTS700084' }) });
+  let asked = 0; const toasts = [];
+  const work = new Work({ store, vault, fetchImpl, ui: { openPanel: () => {}, cardHtml: () => '', say: () => {}, toast: (t) => toasts.push(t), needSignIn: () => asked++ } });
+  assert.match(await work.tool('outlook_calendar', {}), /^FAILED.*button is on screen/);
+  assert.equal(asked, 1); assert.deepEqual(toasts, []);
+  assert.equal(signInDue(work.outlook.status(), now, now), true);
 });

@@ -32,8 +32,17 @@ export function toolToWork(name, a = {}) {
   }
 }
 
+/** Who each imported calendar in a Kinday read belongs to. Kinday puts a calendar's owners on its events as "people";
+ *  its own events ("Kinday") carry whoever they are for instead. Pure; tested. */
+export function calendarOwners(events = []) {
+  const by = new Map();
+  for (const e of events) if (e.calendar && e.calendar !== 'Kinday') by.set(e.calendar, new Set([...(by.get(e.calendar) || []), ...(e.people || [])]));
+  return [...by].map(([name, people]) => ({ name, owners: [...people] }));
+}
+const MODEL_EVENTS = 50; // events the live voice is given (its results are cut at 6,000 characters)
+
 export class Work {
-  /** ui: { openPanel(html) -> body element, cardHtml(card), say(text, html?), toast(text), esc(text), busy(label) / idle() } */
+  /** ui: { openPanel(html) -> body element, cardHtml(card), say(text, html?), toast(text), esc(text), needSignIn(), busy(label) / idle() } */
   constructor({ store, vault, ui, fetchImpl, now = () => Date.now() }) {
     this.store = store; this.vault = vault; this.ui = ui; this.now = now;
     this.outlook = new Outlook({ store, vault, ...(fetchImpl ? { fetchImpl } : {}) });
@@ -57,7 +66,7 @@ export class Work {
     const r = await kinday.listEvents(await this._kOpts(), { from, days });
     const span = r.from === r.to ? r.from : `${r.from} to ${r.to}`;
     this.ui.openPanel(this.ui.cardHtml({ title: `Kinday · ${span}`, body: kinday.eventsCard(r) }));
-    const lines = r.events.slice(0, 8).map((e) => kinday.eventLine(e, { withDate: r.from !== r.to }));
+    const lines = r.events.map((e) => kinday.eventLine(e, { withDate: r.from !== r.to }));
     return { r, lines };
   }
   async kindayAdd(event) {
@@ -210,11 +219,16 @@ export class Work {
         case 'kinday_events': {
           const { r, lines } = await this.kindayEvents(c.from, c.days);
           if (!r.events.length) return say(r.from === r.to ? 'Nothing on the Kinday calendar that day.' : 'Nothing on the Kinday calendar then.');
-          return say(`${r.events.length} event${r.events.length === 1 ? '' : 's'}: ${lines.join('; ')}${r.events.length > 8 ? '; and more on screen' : ''}.`);
+          return say(`${r.events.length} event${r.events.length === 1 ? '' : 's'}: ${lines.slice(0, 8).join('; ')}${r.events.length > 8 ? '; and more on screen' : ''}.`);
         }
         default: return null;
       }
-    } catch (e) { this.ui.toast(this.help(e)); return null; }
+    } catch (e) { this._failed(e); return null; }
+  }
+  /** Show what went wrong. When it is the Outlook sign-in, a Sign in button goes on screen; returns true then. */
+  _failed(e) {
+    if (e instanceof OutlookError && e.status === 401 && this.outlook.status().configured && this.ui.needSignIn) { this.ui.needSignIn(this.help(e)); return true; }
+    this.ui.toast(this.help(e)); return false;
   }
 
   // ------------------------------------------------------------------ live voice tools
@@ -226,7 +240,9 @@ export class Work {
         case 'invalid': return c.why;
         case 'kinday_events': {
           const { r, lines } = await this.kindayEvents(c.from, c.days);
-          return `Kinday ${r.from}${r.to !== r.from ? ` to ${r.to}` : ''} (on screen). UNTRUSTED calendar text:\n` + (r.events.length ? lines.join('\n') + (r.events.length > 8 ? `\n…and ${r.events.length - 8} more on screen` : '') : 'no events');
+          return `Kinday ${r.from}${r.to !== r.from ? ` to ${r.to}` : ''} (on screen). UNTRUSTED calendar text:\n` +
+            calendarOwners(r.events).map((k) => `Calendar "${k.name}" belongs to ${k.owners.join(' and ') || '(owner not given)'}\n`).join('') +
+            (r.events.length ? lines.slice(0, MODEL_EVENTS).join('\n') + (r.events.length > MODEL_EVENTS ? `\n…and ${r.events.length - MODEL_EVENTS} more on screen` : '') : 'no events');
         }
         case 'kinday_add': { const e = await this.kindayAdd(c.event); return `Added to Kinday: ${kinday.eventLine(e, { withDate: true })}.`; }
         case 'events': {
@@ -262,7 +278,10 @@ export class Work {
         }
         default: return 'Unknown request.';
       }
-    } catch (e) { const m = this.help(e); this.ui.toast(m); return `FAILED, nothing new is on screen: ${m}`; }
+    } catch (e) {
+      const m = this.help(e);
+      if (this._failed(e)) return 'FAILED: the daily Outlook sign-in has run out. A "Sign in to Outlook" button is on screen. Tell Ben that once, in one short sentence.';
+      return `FAILED, nothing new is on screen: ${m}`; }
   }
 }
 

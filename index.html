@@ -14,8 +14,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" href="icons/icon-192.png">
-  <link rel="stylesheet" href="css/app.css?v=0.8.1">
-  <script type="module" src="js/app.js?v=0.8.1"></script>
+  <link rel="stylesheet" href="css/app.css?v=0.8.2">
+  <script type="module" src="js/app.js?v=0.8.2"></script>
 </head>
 <body>
   <!-- First run: OpenAI key + PIN -->
@@ -36,6 +36,7 @@
     <p class="lead">Enter your PIN to unlock.</p>
     <input id="lk-pin" type="password" inputmode="numeric" autocomplete="current-password" pattern="[0-9]*" aria-label="PIN">
     <button id="lk-go" class="primary">Unlock</button>
+    <button id="lk-outlook" hidden>Renew Outlook’s daily sign-in first</button>
     <p id="lk-msg" class="msg"></p>
     <button id="lk-forgot" class="link">Forgot PIN? Enter the key again</button>
   </section>
@@ -99,7 +100,7 @@
       <button id="s-ol-save">Save Outlook settings</button>
       <button id="s-ol-signin" class="primary">Sign in to Outlook</button>
       <button id="s-ol-signout">Sign out of Outlook</button>
-      <p class="fine">The sign-in is locked with your PIN on this iPhone and used only with Microsoft. Microsoft keeps a phone web app signed in for a day, so expect to tap Sign in about once a day. Emails are only sent after you read the draft and tap SEND or say “send it”.</p>
+      <p class="fine">The sign-in is locked with your PIN on this iPhone and used only with Microsoft. Microsoft keeps a phone web app signed in for a day, so about once a day JARVIS offers to renew it on the PIN screen. Emails are only sent after you read the draft and tap SEND or say “send it”.</p>
       <h4>KINDAY <small id="s-kin-state"></small></h4>
       <label>Kinday address<input id="s-kin-url" type="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="https://…"></label>
       <label>Jarvis key<input id="s-kin-key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="kdy_…"></label>
