@@ -8,11 +8,12 @@
 import { Outlook, OutlookError } from './graph.js';
 import { rangeFor, eventsText, eventsSpoken, mailText, mailForModel, isSendConfirmation, wantsEmail } from './outlook.js';
 import * as kinday from './kinday.js';
+import { outlookForModel } from './calendartools.js';
 
 /** Voice tool arguments -> a work command, or null if the tool isn't one of these. Pure; tested. */
 export function toolToWork(name, a = {}) {
   switch (name) {
-    case 'kinday_events': return { op: 'kinday_events', from: String(a.date || 'today').slice(0, 20), days: Math.max(1, Math.min(31, Math.round(Number(a.days) || 1))) };
+    case 'kinday_events': return { op: 'kinday_events', from: String(a.date || 'today').slice(0, 20), days: Math.max(1, Math.min(31, Math.round(Number(a.days) || 1))), ...(a.person ? { person: String(a.person).slice(0, 60) } : {}) };
     case 'kinday_add_event': {
       const ev = {};
       for (const k of ['title', 'date', 'start_time', 'end_time', 'end_date', 'location', 'notes']) if (a[k] != null && a[k] !== '') ev[k] = String(a[k]).slice(0, k === 'notes' ? 2000 : 200);
@@ -53,10 +54,10 @@ export class Work {
     if (!url || !key) throw new kinday.KindayError('Kinday is not connected yet. Add its address and your Jarvis key in Settings › KINDAY.', 503);
     return { url, key, ...(this.kFetch ? { fetchImpl: this.kFetch } : {}) };
   }
-  async kindayEvents(from, days) {
-    const r = await kinday.listEvents(await this._kOpts(), { from, days });
+  async kindayEvents(from, days, person) {
+    const r = await kinday.listEvents(await this._kOpts(), { from, days, person });
     const span = r.from === r.to ? r.from : `${r.from} to ${r.to}`;
-    this.ui.openPanel(this.ui.cardHtml({ title: `Kinday · ${span}`, body: kinday.eventsCard(r) }));
+    this.ui.openPanel(this.ui.cardHtml({ title: `Kinday · ${r.person ? `${r.person} · ` : ''}${span}`, body: kinday.eventsCard(r) }));
     const lines = r.events.map((e) => kinday.eventLine(e, { withDate: r.from !== r.to }));
     return { r, lines };
   }
@@ -222,6 +223,26 @@ export class Work {
     this.ui.toast(this.help(e)); return false;
   }
 
+  // ------------------------------------------------------------------ typed questions (the reasoning model looks things up)
+  /** Which calendars the reasoning model may read, and how. Read only; nothing opens on screen, the answer does. */
+  calendarAccess() {
+    const names = [];
+    if (this.store.kindayUrl && this.vault.hasSecret('kinday_key')) names.push('kinday_events');
+    const o = this.outlook.status(); if (o.configured && o.account) names.push('outlook_calendar');
+    return { names, run: (name, args) => this.lookUp(name, args) };
+  }
+  async lookUp(name, args) {
+    const c = toolToWork(name, args);
+    try {
+      if (c?.op === 'kinday_events') return kinday.eventsForModel(await kinday.listEvents(await this._kOpts(), c), { onScreen: false });
+      if (c?.op === 'events') return outlookForModel(await this.outlook.events({ from: c.from || rangeFor('today').from, to: c.to }));
+      return 'Unknown tool.';
+    } catch (e) {
+      if (this._failed(e)) return 'FAILED: the daily Outlook sign-in has run out. A "Sign in to Outlook" button is on screen.';
+      return `FAILED: ${this.help(e)}`;
+    }
+  }
+
   // ------------------------------------------------------------------ live voice tools
   async tool(name, args) {
     const c = toolToWork(name, args);
@@ -230,7 +251,7 @@ export class Work {
       switch (c.op) {
         case 'invalid': return c.why;
         case 'kinday_events': {
-          return kinday.eventsForModel((await this.kindayEvents(c.from, c.days)).r);
+          return kinday.eventsForModel((await this.kindayEvents(c.from, c.days, c.person)).r);
         }
         case 'kinday_add': { const e = await this.kindayAdd(c.event); return `Added to Kinday: ${kinday.eventLine(e, { withDate: true })}.`; }
         case 'events': {

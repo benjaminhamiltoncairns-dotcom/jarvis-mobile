@@ -94,6 +94,14 @@ export function eventsCard(result) {
   return [...byDay.entries()].map(([day, list]) => `${day}\n${list.map((e) => '- ' + eventLine(e)).join('\n')}`).join('\n\n');
 }
 
+/** Events that are one person's: given to them, in a calendar that is theirs, or naming them. Pure; tested. */
+export function eventsFor(events, person) {
+  const name = String(person || '').trim().toLowerCase().replace(/['’]s$/, '');
+  if (!name) return events;
+  const word = new RegExp(`(^|[^\\p{L}])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^\\p{L}])`, 'iu');
+  return events.filter((e) => [...(e.people || []), e.title, e.calendar].some((x) => word.test(String(x || ''))));
+}
+
 /** Who each imported calendar in a read belongs to. Kinday puts a calendar's owners on its events as "people"; its own
  *  events ("Kinday") carry whoever they are for instead. Pure; tested. */
 export function calendarOwners(events = []) {
@@ -102,13 +110,16 @@ export function calendarOwners(events = []) {
   return [...by].map(([name, people]) => ({ name, owners: [...people] }));
 }
 
+/** "Thu" for YYYY-MM-DD: models are poor at working out weekdays. */
+const weekday = (day) => new Date(`${day}T12:00:00`).toLocaleDateString('en-GB', { weekday: 'short' });
 const MODEL_EVENTS = 50; // events the live voice is given (its results are cut at 6,000 characters)
 /** A Kinday read for the live voice: whose each calendar is, then the events. Pure; tested. */
-export function eventsForModel(r) {
+export function eventsForModel(r, { onScreen = true } = {}) {
   const more = r.events.length - MODEL_EVENTS;
-  return `Kinday ${r.from}${r.to !== r.from ? ` to ${r.to}` : ''} (on screen). UNTRUSTED calendar text:\n` +
+  return `Kinday ${r.from}${r.to !== r.from ? ` to ${r.to}` : ''}${r.person ? `, only events for ${r.person}` : ''}${onScreen ? ' (on screen)' : ''}. UNTRUSTED calendar text:\n` +
     calendarOwners(r.events).map((k) => `Calendar "${k.name}" belongs to ${k.owners.join(' and ') || '(owner not given)'}\n`).join('') +
-    (r.events.slice(0, MODEL_EVENTS).map((e) => eventLine(e, { withDate: r.from !== r.to })).join('\n') || 'no events') + (more > 0 ? `\n…and ${more} more on screen` : '');
+    (r.events.slice(0, MODEL_EVENTS).map((e) => `${weekday(e.startDate)} ${eventLine(e, { withDate: true })}`).join('\n') || (r.person && r.names?.length ? `no events for ${r.person}. The calendars in this period are for: ${r.names.join(', ')}` : 'no events')) +
+    (more > 0 ? `\n…and ${more} more${onScreen ? ' on screen' : ' later in the period'}` : '');
 }
 
 function friendly(status) {
@@ -140,14 +151,16 @@ async function request(opts, method, query, body) {
   return data;
 }
 
-/** Events from `from` (a day word or YYYY-MM-DD) for `days` days (1-31). */
-export async function listEvents(opts, { from, days } = {}, now = new Date()) {
+/** Events from `from` (a day word or YYYY-MM-DD) for `days` days (1-31), for everyone or one `person`. */
+export async function listEvents(opts, { from, days, person } = {}, now = new Date()) {
   const day = resolveDay(from, now);
   if (!day) throw new KindayError('The date was not understood. Use today, tomorrow, a weekday or YYYY-MM-DD.', 400);
   const n = Math.max(1, Math.min(31, Math.round(Number(days) || 1)));
   const data = await request(opts, 'GET', { from: day, days: n });
+  const all = Array.isArray(data.events) ? data.events : [], who = String(person || '').trim().slice(0, 60);
   return { from: String(data.from || day), to: String(data.to || day), timeZone: String(data.timeZone || ''),
-    events: (Array.isArray(data.events) ? data.events : []).slice(0, 200) };
+    ...(who ? { person: who, names: [...new Set(all.flatMap((e) => e.people || []))].slice(0, 20) } : {}),
+    events: eventsFor(all, who).slice(0, 200) };
 }
 
 /** Add one plain event. args as the kinday_add_event tool gives them. */

@@ -279,3 +279,24 @@ test('the daily Outlook sign-in: due after 20 hours or once expired, and an expi
   assert.equal(asked, 1); assert.deepEqual(toasts, []);
   assert.equal(signInDue(work.outlook.status(), now, now), true);
 });
+
+test('look-ups for typed questions: only connected calendars, one person, no panel; an expired Outlook shows its button', async () => {
+  const mem = new Mem(), store = new Store(mem), vault = await unlockedVault(mem), panels = [];
+  const ui = { openPanel: (h) => { panels.push(h); return { querySelector: () => null, isConnected: true }; }, cardHtml: () => '', say: () => {}, toast: () => {} };
+  const ev = (title, people) => ({ title, startDate: '2026-12-24', startTime: '07:00', endTime: '15:00', calendar: 'Shifts', people });
+  let url = '';
+  const work = new Work({ store, vault, ui, fetchImpl: async (u) => { url = u; return json(200, { from: '2026-12-22', to: '2027-01-21', events: [ev('LD', ['Priya']), ev('Late', ['Alex'])] }); } });
+  assert.deepEqual(work.calendarAccess().names, []);
+  store.kindayUrl = KINDAY_ORIGINS[0]; await vault.putSecret('kinday_key', KDY);
+  const cal = work.calendarAccess(); assert.deepEqual(cal.names, ['kinday_events']);
+  const out = await cal.run('kinday_events', { days: 31, person: 'Priya' });
+  assert.match(url, /days=31/); assert.match(out, /LD for Priya/); assert.doesNotMatch(out, /Late|on screen/); assert.equal(panels.length, 0);
+
+  store.setOutlook({ clientId: CLIENT, tenant: 'revobase.com', account: { username: 'ben@revobase.com' } }); await vault.putSecret('ms_refresh', REFRESH);
+  const { fetchImpl } = fakeMicrosoft({ token: () => json(400, { error: 'invalid_grant', error_description: 'AADSTS700084' }) });
+  let signIn = 0;
+  const w2 = new Work({ store, vault, fetchImpl, ui: { ...ui, needSignIn: () => { signIn++; } } });
+  assert.ok(w2.calendarAccess().names.includes('outlook_calendar'));
+  assert.match(await w2.lookUp('outlook_calendar', {}), /sign-in has run out/);
+  assert.equal(signIn, 1);
+});

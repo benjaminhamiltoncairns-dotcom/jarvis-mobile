@@ -1,9 +1,9 @@
 // Offline start: the app's own files are cached so JARVIS opens without signal (maths, timers and reminders work
 // offline). OpenAI requests are never cached or touched. VERSION changes on every release (see tests/version.test.mjs).
-const VERSION = '0.8.3';
+const VERSION = '0.9.0';
 const CACHE = 'jarvis-' + VERSION;
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'css/app.css', 'js/app.js', 'js/store.js', 'js/vault.js', 'js/openai.js',
-  'js/voice.js', 'js/commands.js', 'js/calc.js', 'js/reminders.js', 'js/catalog.js', 'js/ics.js', 'js/laptop.js', 'js/music.js', 'js/core.js', 'js/images.js', 'js/search.js', 'js/graph.js', 'js/outlook.js', 'js/kinday.js', 'js/work.js', 'js/notes.js',
+  'js/voice.js', 'js/commands.js', 'js/calc.js', 'js/calendartools.js', 'js/reminders.js', 'js/catalog.js', 'js/ics.js', 'js/laptop.js', 'js/music.js', 'js/core.js', 'js/images.js', 'js/search.js', 'js/graph.js', 'js/outlook.js', 'js/kinday.js', 'js/work.js', 'js/notes.js',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png', 'icons/icon-maskable-512.png'];
 
 // cache: 'reload' and 'no-cache' skip the browser's own HTTP cache. Without them an update could pair a fresh index.html

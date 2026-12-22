@@ -19,7 +19,7 @@ import { Work } from './work.js';
 import { cleanConfig, redirectUri, signInDue } from './graph.js';
 import { cleanUrl, isKey, KINDAY_ORIGINS } from './kinday.js';
 
-export const VERSION = '0.8.3';
+export const VERSION = '0.9.0';
 const $ = (s) => document.querySelector(s);
 const store = new Store(), vault = new Vault();
 const usd = (n) => '$' + (n || 0).toFixed(n >= 10 ? 2 : n >= 0.01 ? 2 : 3);
@@ -177,7 +177,7 @@ function spendGate() {
 function thinkingLabel(step, extra) {
   if (extra?.query) return status(`SEARCHING · ${String(extra.query).toUpperCase().slice(0, 30)}`, 'thinking');
   const head = extra?.thought ? thoughtHead(extra.thought) : '';
-  status(head || { thinking: 'THINKING', searching: 'SEARCHING THE WEB', writing: 'WRITING' }[step] || 'THINKING', 'thinking');
+  status(head || { thinking: 'THINKING', searching: 'SEARCHING THE WEB', calendar: 'CHECKING THE CALENDAR', writing: 'WRITING' }[step] || 'THINKING', 'thinking');
 }
 async function askAI(text) {
   if (busy) return toast('One moment, still thinking about the last one.');
@@ -185,7 +185,7 @@ async function askAI(text) {
   busy = true; status('THINKING', 'thinking');
   const s = store.settings;
   try {
-    const { reply, meta } = await assist({ key: vault.key, settings: s, persona: store.persona, memory: store.memoryText(), refs: store.refsText(), history: store.history, utterance: text,
+    const { reply, meta } = await assist({ key: vault.key, settings: s, persona: store.persona, memory: store.memoryText(), refs: store.refsText(), history: store.history, calendar: work.calendarAccess(), utterance: text,
       onProgress: thinkingLabel });
     for (const m of reply.memory) applyMemory(m.op, m.text);
     store.pushHistory('user', text); store.pushHistory('assistant', reply.say + (reply.card ? `\n${reply.card.title}: ${reply.card.body}` : ''));
@@ -434,7 +434,7 @@ const voice = new LiveVoice({
       if (store.cap().level === 'over') return 'The spending limit is reached; tell Ben AI answers are paused.';
       const s = store.settings;
       try {
-        const { reply, meta } = await assist({ key: vault.key, settings: s, persona: store.persona, memory: store.memoryText(), refs: store.refsText(), history: store.history, utterance: a.question || '',
+        const { reply, meta } = await assist({ key: vault.key, settings: s, persona: store.persona, memory: store.memoryText(), refs: store.refsText(), history: store.history, calendar: work.calendarAccess(), utterance: a.question || '',
           depth: ['quick', 'standard', 'deep'].includes(a.depth) ? a.depth : 'standard', onProgress: thinkingLabel });
         if (reply.card || reply.links.length) openPanel(cardHtml(reply.card || { title: 'Links', body: '' }) + linksHtml(reply.links));
         store.addSpend(reasoningCost(s.model, meta.usage) || 0); refresh();
