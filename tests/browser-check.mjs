@@ -148,12 +148,22 @@ async function run(name, browserType, ctxOpts, { sw = true } = {}) {
       && /Ben Cairns\nREVOBASE/.test(c.querySelector('.cm-sig')?.textContent || '') && [...c.querySelectorAll('button[data-draft]')].map((b) => b.dataset.draft).join() === 'send,edit,save,discard';
   }), () => false);
   await page.screenshot({ path: `/tmp/jarvis-lite-draft-${name}.png`, caret: 'initial' });
+  // A day later: the PIN screen offers the Outlook renewal, and one tap plus the PIN reconnects
+  await page.click('#panels .panel-draft button.x'); await page.click('#panels .panel button.x').catch(() => {});
+  await page.evaluate(() => { const o = JSON.parse(localStorage.getItem('jarvis.outlook')); o.signedInAt = Date.now() - 24 * 3600000; localStorage.setItem('jarvis.outlook', JSON.stringify(o)); });
+  await ask('lock'); r.renewOffered = await page.isVisible('#lk-outlook');
+  await page.screenshot({ path: `/tmp/jarvis-lite-renew-${name}.png`, caret: 'initial' });
+  await page.click('#lk-outlook'); await page.waitForFunction(() => /Back from Microsoft/.test(document.querySelector('#lk-msg')?.textContent || ''), null, { timeout: 15000 });
+  await page.fill('#lk-pin', '2468'); await page.click('#lk-go');
+  r.renewed = await page.waitForFunction(() => Date.now() - JSON.parse(localStorage.getItem('jarvis.outlook')).signedInAt < 60000, null, { timeout: 15000 }).then(() => true, () => false);
+  await ask('lock'); r.renewNotNagging = !(await page.isVisible('#lk-outlook'));
+  await page.fill('#lk-pin', '2468'); await page.click('#lk-go'); await page.waitForSelector('#app:not([hidden])');
   r.tokensOnlyToOwners = seen.graphAuth.length > 0 && seen.graphAuth.every((h) => h === `Bearer ${ACCESS}`) && seen.kindayAuth.length > 0 && seen.kindayAuth.every((h) => h === `Bearer ${KDY}`);
   r.offlineCache = !sw ? 0 : await page.evaluate(async () => { await navigator.serviceWorker?.ready; const keys = await caches.keys(); const c = keys[0] && await caches.open(keys[0]); return c ? (await c.keys()).length : 0; }).catch(() => 0);
   await page.screenshot({ path: `/tmp/jarvis-lite-${name}.png`, caret: 'initial' }); // the default injects a <style>, which our CSP rightly refuses
   await browser.close();
   const ok = r.setupShown && r.keyNotPlain && r.noTranscript && r.coreDrawn && r.calc && r.ai && r.panelsClosed && r.picture && r.search && r.keySentOnlyToOpenAI && r.timerSet && r.timerFired && r.reminder && r.settings && r.laptopFiles && r.music && r.locked && r.wrongPin && r.unlocked
-    && r.kindaySaved && r.redirectShown && r.backLocked && r.outlookSignedIn && r.noTokensStored && r.workCalendar && r.workMail && r.kinday && r.draftPanel && r.tokensOnlyToOwners && (!sw || r.offlineCache >= 10) && !problems.length;
+    && r.kindaySaved && r.redirectShown && r.backLocked && r.outlookSignedIn && r.noTokensStored && r.workCalendar && r.workMail && r.kinday && r.draftPanel && r.renewOffered && r.renewed && r.renewNotNagging && r.tokensOnlyToOwners && (!sw || r.offlineCache >= 10) && !problems.length;
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name} ${JSON.stringify(r)}${problems.length ? ' problems=' + JSON.stringify(problems) : ''}`);
   return ok;
 }

@@ -16,10 +16,10 @@ import { Core, audioMeter } from './core.js';
 import { generateImage, IMAGE_COST } from './images.js';
 import { searchWeb } from './search.js';
 import { Work } from './work.js';
-import { cleanConfig, redirectUri } from './graph.js';
+import { cleanConfig, redirectUri, signInDue } from './graph.js';
 import { cleanUrl, isKey, KINDAY_ORIGINS } from './kinday.js';
 
-export const VERSION = '0.8.1';
+export const VERSION = '0.8.2';
 const $ = (s) => document.querySelector(s);
 const store = new Store(), vault = new Vault();
 const usd = (n) => '$' + (n || 0).toFixed(n >= 10 ? 2 : n >= 0.01 ? 2 : 3);
@@ -28,7 +28,7 @@ const usd = (n) => '$' + (n || 0).toFixed(n >= 10 ? 2 : n >= 0.01 ? 2 : 3);
 function show(id) { for (const s of ['setup', 'lock', 'app']) $('#' + s).hidden = s !== id; }
 function start() {
   $('#s-ver').textContent = VERSION;
-  if (!vault.hasKey) show('setup'); else if (!vault.unlocked) { show('lock'); setTimeout(() => $('#lk-pin').focus(), 300); } else { show('app'); refresh(); }
+  if (!vault.hasKey) show('setup'); else if (!vault.unlocked) { show('lock'); lockOutlook(); setTimeout(() => $('#lk-pin').focus(), 300); } else { show('app'); refresh(); }
 }
 
 $('#su-go').addEventListener('click', async () => {
@@ -46,10 +46,17 @@ $('#su-go').addEventListener('click', async () => {
 });
 
 async function unlock() {
-  const msg = $('#lk-msg'); msg.textContent = '';
+  const msg = $('#lk-msg'); msg.className = 'msg'; msg.textContent = '';
   try { await vault.unlock($('#lk-pin').value); $('#lk-pin').value = ''; show('app'); refresh(); checkReminders(true); finishOutlookSignIn(); }
   catch (e) { msg.textContent = e.message; $('#lk-pin').value = ''; }
 }
+/** On the PIN screen: offer the daily Outlook sign-in before the PIN, so it costs one tap and no second PIN. */
+function lockOutlook() {
+  const back = !!msReturn;
+  $('#lk-outlook').hidden = back || !signInDue(work.outlook.status(), store.outlook.signedInAt);
+  if (back) { $('#lk-msg').className = 'msg ok'; $('#lk-msg').textContent = 'Back from Microsoft. Enter your PIN now to finish the Outlook sign-in.'; }
+}
+$('#lk-outlook').addEventListener('click', () => outlookSignIn());
 $('#lk-go').addEventListener('click', unlock);
 $('#lk-pin').addEventListener('keydown', (e) => { if (e.key === 'Enter') unlock(); });
 $('#lk-forgot').addEventListener('click', () => { if (confirm('Enter your OpenAI key again and choose a new PIN? Your memory and reminders are kept.')) { vault.remove(); show('setup'); } });
@@ -82,6 +89,7 @@ function closePanels() { panels.innerHTML = ''; dockCore(); }
 panels.addEventListener('click', (e) => {
   const x = e.target.closest('button.x'); if (x) { x.parentElement.remove(); dockCore(); return; }
   const d = e.target.closest('button[data-draft]'); if (d) work.draftButton(d.dataset.draft); // Ben's own tap on the draft
+  if (e.target.closest('button[data-ms-signin]')) { outlookSignIn(); return; } // Ben's own tap
   const nb = e.target.closest('button[data-note-act]'); if (nb) noteButton(nb.dataset.noteAct, nb.dataset.id, nb);
 });
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -110,7 +118,12 @@ function toast(t) { const el = $('#toast'); el.textContent = t; el.hidden = fals
 function status(t, state = 'idle') { $('#state').textContent = t; core?.setState(state); $('#app').dataset.state = state; }
 
 // ------------------------------------------------------------------ Outlook and Kinday (js/work.js)
-const work = new Work({ store, vault, ui: { openPanel, cardHtml, esc, say: (t) => jarvis(t), toast: (t) => toast(t), panelsChanged: () => dockCore(), signIn: () => outlookSignIn() } });
+const work = new Work({ store, vault, ui: { openPanel, cardHtml, esc, say: (t) => jarvis(t), toast: (t) => toast(t), panelsChanged: () => dockCore(), signIn: () => outlookSignIn(), needSignIn: () => showSignIn() } });
+/** Outlook's daily sign-in has run out: one panel with a button (never two). */
+function showSignIn(why = 'Microsoft signs phone web apps out after a day. Tap to renew it, then enter your PIN straight away.') {
+  panels.querySelector('.ms-signin')?.closest('.panel')?.remove();
+  openPanel(`<div class="ms-signin">${cardHtml({ title: 'Outlook needs its daily sign-in', body: why })}<button class="cal" data-ms-signin>Sign in to Outlook</button></div>`);
+}
 /** Leave for the Microsoft sign-in; Microsoft sends Ben back here with a code (finished after the PIN). */
 async function outlookSignIn() {
   try { const url = await work.outlook.beginSignIn(location); voice.disconnect(); toast('Opening the Microsoft sign-in…'); location.assign(url); }
@@ -122,7 +135,8 @@ let msReturn = null;
 async function finishOutlookSignIn() {
   if (!msReturn || !vault.unlocked) return;
   const q = msReturn; msReturn = null;
-  try { const st = await work.outlook.finishSignIn(q); jarvis(`Connected to Outlook as ${st.account}.`); } catch (e) { toast(e.message); }
+  try { const st = await work.outlook.finishSignIn(q); store.setOutlook({ signedInAt: Date.now() }); jarvis(`Connected to Outlook as ${st.account}.`); }
+  catch (e) { toast(e.message); showSignIn('The sign-in did not finish. Microsoft allows about a minute, so enter your PIN as soon as you are back.'); }
 }
 
 function greet() {

@@ -25,6 +25,7 @@ label.row input{width:22px;height:22px;margin:0;accent-color:var(--cyan)}
 .screen{padding:calc(var(--safe-t) + 12px) 22px calc(var(--safe-b) + 22px);max-width:520px;margin:0 auto}
 .screen .lead{color:var(--muted);text-align:center;margin:0 0 18px}
 .screen button.primary{width:100%;margin-top:8px}
+#lk-outlook{width:100%;margin-top:12px}
 #lk-pin{text-align:center;font-size:26px;letter-spacing:.4em}
 .msg{min-height:1.4em;color:var(--err);text-align:center}
 .msg.ok{color:var(--ok)}

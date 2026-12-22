@@ -34,6 +34,12 @@ export async function pkce(crypto = globalThis.crypto) {
 /** The address this app is served from, as registered in Entra (the folder, with a trailing slash). Pure; tested. */
 export function redirectUri(loc) { return loc.origin + loc.pathname.replace(/[^/]*$/, ''); }
 
+/** Phone only: Outlook was connected here, and its 24-hour sign-in has run out or will within 4 hours. Pure; tested. */
+export function signInDue(status, signedInAt, now = Date.now()) {
+  if (!status.configured || !status.account) return false; // never set up, or Ben signed out himself
+  return !status.signedIn || !signedInAt || now - signedInAt > 20 * 3600000;
+}
+
 /** The Microsoft sign-in address. Pure; tested. */
 export function authorizeUrl({ tenant, clientId, redirect, challenge, state, loginHint }) {
   const q = new URLSearchParams({ client_id: clientId, response_type: 'code', redirect_uri: redirect, response_mode: 'query',
