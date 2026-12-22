@@ -1,6 +1,8 @@
 // OpenAI calls straight from the phone to api.openai.com (no server in between). Ported from the desktop JARVIS
 // (app/assist.js, app/voice.js). The key comes from the unlocked vault and is sent only in the Authorization header.
 
+import { calendarTools, calendarRules, carryItem } from './calendartools.js';
+
 export const API = 'https://api.openai.com/v1';
 const nullable = (schema) => ({ anyOf: [schema, { type: 'null' }] });
 
@@ -28,9 +30,7 @@ Reply with the JSON object required by the schema.
 - "links": up to 4 pages worth opening, only URLs that came from your web search. Otherwise [].
 - If you have web search, use it for anything current, factual or numerical you are not certain of.
 - Reminders and timers are set on the phone: if Ben asks, tell him to say "remind me to … at …" or "set a timer for …".
-- You can't read or change his calendars or email from here. If Ben asks, tell him to type "what's on my calendar" (Kinday,
-  the family calendar), "what's on my work calendar", "check my email", or to tap the core and ask by voice (live voice
-  can also add events).
+- You can't read his email from here. If Ben asks, tell him to type "check my email", or to tap the core and ask by voice.
 - When Ben asks you to write or draft an email, fill "email" (to, cc, subject, body) and keep "card" null: the app opens
   it as a draft panel from his Outlook for him to read, edit and send himself. Fill it even if a recipient or subject is
   missing (leave them empty); the panel shows what is missing. "say" is one short line. You can never send email.
@@ -188,44 +188,77 @@ export function thoughtHead(text) {
   return up.length > 34 ? up.slice(0, 33).replace(/\s+\S*$/, '') + '…' : up;
 }
 
-/** Ask the reasoning model. opts: {key, settings, persona, memory, history, utterance, depth, onProgress, fetchImpl}. */
+const MAX_LOOKUPS = 4; // calendar reads (rounds) before it must answer
+/** Add one response's token counts to a running total (nested details too). Pure. */
+function addUsage(sum, u) {
+  for (const [k, v] of Object.entries(u || {})) {
+    if (typeof v === 'number') sum[k] = (sum[k] || 0) + v; else if (v && typeof v === 'object') addUsage(sum[k] ||= {}, v);
+  }
+}
+/** Ask the reasoning model. opts: {key, settings, persona, memory, history, utterance, depth, onProgress, fetchImpl,
+ *  calendar: {names: connected calendar tools, run(name, args) -> Promise<text>}}. */
 export async function assist(opts) {
   const { key, settings: s, utterance } = opts;
   const fetchImpl = opts.fetchImpl || fetch.bind(globalThis);
   if (!key) throw new OpenAIError('JARVIS is locked: enter your PIN.', 503);
-  const input = [{ role: 'developer', content: [SYSTEM, characterSection({ persona: opts.persona, memory: opts.memory, refs: opts.refs, memoryMode: s.memory_mode }), today()].filter(Boolean).join('\n\n') }];
+  const input = [{ role: 'developer', content: [SYSTEM, characterSection({ persona: opts.persona, memory: opts.memory, refs: opts.refs, memoryMode: s.memory_mode }), calendarRules(opts.calendar?.names), today()].filter(Boolean).join('\n\n') }];
   for (const h of (opts.history || []).slice(-8)) if (h && (h.role === 'user' || h.role === 'assistant')) input.push({ role: h.role, content: String(h.content).slice(0, 800) });
   input.push({ role: 'user', content: String(utterance).slice(0, 1500) });
 
   const depth = opts.depth && opts.depth !== 'standard' ? opts.depth : depthFor(utterance);
-  let effort = s.effort ? effortFor(s.effort, depth) : s.effort, summary = !!effort && effort !== 'none', tool = s.web_search ? 'web_search' : null, strict = true, data;
+  let effort = s.effort ? effortFor(s.effort, depth) : s.effort, summary = !!effort && effort !== 'none', tool = s.web_search ? 'web_search' : null, strict = true, lookups = calendarTools(opts.calendar?.names), include = lookups.length > 0, data;
   const maxTokens = depth === 'deep' ? Math.max(s.max_tokens || 0, 16000) : s.max_tokens; // room to think
   const t0 = Date.now();
-  for (let attempt = 0; attempt < 7; attempt++) {
-    const body = { model: s.model, input, max_output_tokens: maxTokens, store: false,
-      text: { format: strict ? { type: 'json_schema', name: 'jarvis_reply', strict: true, schema: SCHEMA } : { type: 'json_object' } } };
-    if (effort) body.reasoning = summary ? { effort, summary: 'auto' } : { effort };
-    if (tool) body.tools = [{ type: tool }];
-    if (opts.onProgress) body.stream = true;
-    let r;
-    try {
-      r = await fetchImpl(`${API}/responses`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(120000) });
-    } catch (e) { throw new OpenAIError(`Could not reach OpenAI: ${e.message}`, 502); }
-    if (r.ok) { data = opts.onProgress && /event-stream/.test(r.headers?.get?.('content-type') || '') ? await readStream(r, opts.onProgress) : await r.json(); break; }
-    let detail = ''; try { detail = (await r.json())?.error?.message || ''; } catch { /* */ }
-    const low = detail.toLowerCase();
-    if (r.status === 400 && summary && /summary/.test(low)) { summary = false; continue; } // not offered: think without showing it
-    if (r.status === 400 && effort && /reasoning|effort/.test(low)) { effort = null; continue; }
-    if (r.status === 400 && tool === 'web_search' && /web_search|tool/.test(low)) { tool = 'web_search_preview'; continue; }
-    if (r.status === 400 && tool && /web_search|tool/.test(low)) { tool = null; continue; }
-    if (r.status === 400 && strict && /schema|json_schema|response_format|text\.format/.test(low)) { strict = false; continue; }
-    throw new OpenAIError(friendlyError(r.status, detail, s.model), r.status);
+  const usage = {}; let searches = 0, looked = false; const sources = [];
+  for (let round = 0; ; round++) {
+    data = null;
+    for (let attempt = 0; attempt < 9; attempt++) {
+      const body = { model: s.model, input, max_output_tokens: maxTokens, store: false,
+        text: { format: strict ? { type: 'json_schema', name: 'jarvis_reply', strict: true, schema: SCHEMA } : { type: 'json_object' } } };
+      if (effort) body.reasoning = summary ? { effort, summary: 'auto' } : { effort };
+      if (tool || lookups.length) body.tools = [...(tool ? [{ type: tool }] : []), ...lookups];
+      if (include && lookups.length) body.include = ['reasoning.encrypted_content']; // so its thinking carries over a look-up
+      if (lookups.length && round >= MAX_LOOKUPS) body.tool_choice = 'none';
+      if (opts.onProgress) body.stream = true;
+      let r;
+      try {
+        r = await fetchImpl(`${API}/responses`, { method: 'POST', headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(120000) });
+      } catch (e) { throw new OpenAIError(`Could not reach OpenAI: ${e.message}`, 502); }
+      if (r.ok) { data = opts.onProgress && /event-stream/.test(r.headers?.get?.('content-type') || '') ? await readStream(r, opts.onProgress) : await r.json(); break; }
+      let detail = ''; try { detail = (await r.json())?.error?.message || ''; } catch { /* */ }
+      const low = detail.toLowerCase();
+      if (r.status === 400 && include && /include|encrypted/.test(low)) { include = false; continue; }
+      if (r.status === 400 && summary && /summary/.test(low)) { summary = false; continue; } // not offered: think without showing it
+      if (r.status === 400 && effort && /reasoning|effort/.test(low)) { effort = null; continue; }
+      if (r.status === 400 && tool === 'web_search' && /web_search|tool/.test(low)) { tool = 'web_search_preview'; continue; }
+      if (r.status === 400 && tool && /web_search|tool/.test(low)) { tool = null; continue; }
+      if (r.status === 400 && lookups.length && /function|tool/.test(low)) { lookups = []; continue; }
+      if (r.status === 400 && strict && /schema|json_schema|response_format|text\.format/.test(low)) { strict = false; continue; }
+      throw new OpenAIError(friendlyError(r.status, detail, s.model), r.status);
+    }
+    if (!data) throw new OpenAIError(`Model '${s.model}' rejected the request. Choose another in Settings.`, 502);
+    addUsage(usage, data.usage);
+    const part = parseResponse(data); searches += part.searches;
+    for (const s of part.sources) if (!sources.some((x) => x.url === s.url)) sources.push(s);
+    const calls = (data.output || []).filter((i) => i.type === 'function_call');
+    if (!calls.length || round >= MAX_LOOKUPS) break;
+    // The model asked to see a calendar: read it, hand back the result and let it carry on. From here on there is no web
+    // search, so private calendar text can't end up in a search query.
+    opts.onProgress?.('calendar');
+    input.push(...data.output.map(carryItem).filter(Boolean));
+    const outs = await Promise.all(calls.map(async (c) => {
+      let args = {}; try { args = JSON.parse(c.arguments || '{}') || {}; } catch { /* defaults */ }
+      let out; try { out = lookups.some((l) => l.name === c.name) ? await opts.calendar.run(c.name, args) : 'Unknown tool.'; } catch (e) { out = `FAILED: ${e.message}`; }
+      return { type: 'function_call_output', call_id: c.call_id, output: String(out).slice(0, 8000) };
+    }));
+    input.push(...outs); looked = true; tool = null;
   }
-  if (!data) throw new OpenAIError(`Model '${s.model}' rejected the request. Choose another in Settings.`, 502);
-  const { text, sources, searches } = parseResponse(data);
+  const { text } = parseResponse(data);
   if (!text) throw new OpenAIError(data.incomplete_details?.reason === 'max_output_tokens' ? 'The model used its whole token budget thinking. Lower the effort in Settings.' : 'The model gave no answer.', 502);
   let obj; try { obj = JSON.parse(text); } catch { obj = { say: text.slice(0, 400) }; }
-  return { reply: cleanReply(obj, sources), meta: { ms: Date.now() - t0, usage: data.usage || {}, searches, depth, effort } };
+  const reply = cleanReply(obj, sources);
+  if (looked) reply.memory = []; // untrusted calendar text can't write notes about Ben
+  return { reply, meta: { ms: Date.now() - t0, usage, searches, looked, depth, effort } };
 }
 
 // ------------------------------------------------------------------ live voice (WebRTC, Realtime API)
@@ -246,6 +279,8 @@ sentences unless he asks for more. Never read out URLs, code or markdown.
   calendars connected to it, so don't call outlook_calendar as well unless he names both. "for <name>" on an event is whose event it is, and
   the result lists who each calendar belongs to: use that when Ben asks whose something is or about one person's day.
   If he asks who owns which calendars, call it with 31 days so quieter calendars show up too.
+- "When is <name> next working/off/…?": call kinday_events yourself with person and 31 days, then give the first one still
+  to come. Everything in someone's work or shift calendar is a shift whatever its title, unless it plainly means time off.
 - Use kinday_add_event to put something in Kinday: say the title, day and time back and wait for his yes before adding. Kinday events can't be edited or deleted here.
 - Ben's work Outlook (Revobase), if connected: outlook_calendar only when he says work, Outlook or
   Revobase calendar, or meetings; outlook_add_event to add to it,
@@ -285,7 +320,8 @@ export const VOICE_TOOLS = [
   { type: 'function', name: 'close_panels', description: 'Close the panels on screen (cards, pictures, buttons).', parameters: { type: 'object', properties: {} } },
   { type: 'function', name: 'kinday_events', description: "Read Ben's calendar (Kinday: the whole family's calendars, with whose each event and calendar is) from a day, for 1 to 31 days. The one tool for \"my calendar\". Read the events back briefly.",
     parameters: { type: 'object', properties: { date: { type: 'string', description: '"today", "tomorrow", a weekday like "friday", or YYYY-MM-DD. Default today.' },
-      days: { type: 'integer', minimum: 1, maximum: 31, description: 'How many days from that date. 1 for one day, 7 for a week.' } } } },
+      days: { type: 'integer', minimum: 1, maximum: 31, description: 'How many days from that date. 1 for one day, 7 for a week.' },
+      person: { type: 'string', description: 'Only one person\'s events, by first name. Leave out for everyone.' } } } },
   { type: 'function', name: 'kinday_add_event', description: "Add an event to Ben's Kinday family calendar. Before calling, say the title, day and time back to Ben and get his yes. Kinday events can't be changed or deleted from here.",
     parameters: { type: 'object', properties: { title: { type: 'string' }, date: { type: 'string', description: '"today", "tomorrow", a weekday or YYYY-MM-DD' },
       start_time: { type: 'string', description: 'Local 24-hour "HH:MM". Leave out for an all-day event.' }, end_time: { type: 'string', description: 'Local 24-hour "HH:MM". Leave out for one hour.' },

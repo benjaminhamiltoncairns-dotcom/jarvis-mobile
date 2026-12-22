@@ -39,6 +39,8 @@ Updates arrive by themselves: JARVIS fetches every file fresh and reloads on the
 - **Kinday (family calendar)**: "what's on my calendar", "what's on tomorrow", "what's on my calendar on Friday";
   live voice can add events (it reads them back and waits for your yes). Reads include calendars you've hidden in
   Kinday. Settings › KINDAY: the Kinday address and your Jarvis key (`kdy_…`, from Kinday › Settings › Jarvis assistant).
+- **Questions about anyone's calendar**, typed or spoken: "when is Priya next working?", "is Sam free on Saturday?".
+  JARVIS reads Kinday (or your work Outlook) itself, up to a month ahead, and answers. Read only.
 - **Work Outlook**: "what's on my work calendar tomorrow", "what meetings do I have", "what's my next meeting", "check
   my email", "search my email for …", "emails from …", "read email 2", "what groups am I in"; live voice can also add
   calendar events and **draft emails**. A draft opens as a panel (outside addresses marked EXTERNAL) with SEND, SAVE TO
