@@ -11,6 +11,7 @@ import { parseCalc } from './calc.js';
 import { buildIcs } from './ics.js';
 import { LiveVoice } from './voice.js';
 import { sortFiles, memoryFile } from './laptop.js';
+import { alertsProblem, prepare, pairPhone } from './alerts.js';
 import { findVideo, youtubeSearchUrl } from './music.js';
 import { Core, audioMeter } from './core.js';
 import { generateImage, IMAGE_COST } from './images.js';
@@ -19,7 +20,7 @@ import { Work } from './work.js';
 import { cleanConfig, redirectUri, signInDue } from './graph.js';
 import { cleanUrl, isKey, KINDAY_ORIGINS } from './kinday.js';
 
-export const VERSION = '0.9.0';
+export const VERSION = '0.10.0';
 const $ = (s) => document.querySelector(s);
 const store = new Store(), vault = new Vault();
 const usd = (n) => '$' + (n || 0).toFixed(n >= 10 ? 2 : n >= 0.01 ? 2 : 3);
@@ -503,8 +504,8 @@ function renderWorkState() {
   $('#s-kin-key').placeholder = vault.hasSecret('kinday_key') ? 'Saved. Paste a new key to replace it' : 'kdy_…';
   $('#s-kin-state').textContent = store.kindayUrl && vault.hasSecret('kinday_key') ? 'connected' : 'not connected';
 }
-$('#open-settings').addEventListener('click', () => { renderSettings(); $('#settings').hidden = false; });
-$('#close-settings').addEventListener('click', () => { $('#settings').hidden = true; refresh(); });
+$('#open-settings').addEventListener('click', () => { renderSettings(); $('#settings').hidden = false; preparePairing(); });
+$('#close-settings').addEventListener('click', () => { $('#settings').hidden = true; pairCode = ''; refresh(); });
 for (const id of ['#s-model', '#s-effort', '#s-vmodel', '#s-vname', '#s-web', '#s-speak', '#s-capd', '#s-capm', '#s-memmode']) {
   $(id).addEventListener('change', () => {
     store.setSettings({ model: $('#s-model').value, effort: $('#s-effort').value, voice_model: $('#s-vmodel').value, voice_name: $('#s-vname').value,
@@ -549,6 +550,30 @@ $('#s-export').addEventListener('click', () => {
 $('#s-notify').addEventListener('click', async () => {
   if (!window.Notification) return toast('Notifications need JARVIS on your home screen (Share › Add to Home Screen).');
   const p = await Notification.requestPermission(); toast(p === 'granted' ? 'Notifications on: reminders show while JARVIS is open in the background.' : 'Notifications are off.');
+});
+// Laptop alerts (js/alerts.js). The code is held only until Settings closes.
+let pairReady = null, pairCode = '';
+async function preparePairing() {
+  pairReady = null; pairCode = ''; $('#s-pair-share').hidden = true;
+  const why = alertsProblem({ push: 'PushManager' in window && 'serviceWorker' in navigator, standalone: navigator.standalone === true || matchMedia('(display-mode: standalone)').matches });
+  if (!why) pairReady = await prepare().catch(() => null);
+  $('#s-pair-off').hidden = !pairReady?.old;
+  return why;
+}
+$('#s-pair').addEventListener('click', () => {
+  if (!pairReady) { preparePairing().then((why) => toast(why || 'Ready. Tap again to make the code.')); return; }
+  const p = pairReady; pairReady = null;
+  pairPhone(p).then((code) => { pairCode = code; $('#s-pair-share').hidden = false; $('#s-pair-off').hidden = false; toast('Code made. Tap “Copy or send the code”, then paste it into the laptop.'); },
+    (e) => { toast(e.name === 'NotAllowedError' ? 'Notifications are off for JARVIS. Turn them on in iPhone Settings › Notifications › JARVIS.' : `Could not make a code: ${e.message}`); preparePairing(); });
+});
+$('#s-pair-share').addEventListener('click', async () => {
+  if (!pairCode) return;
+  try { if (navigator.share) await navigator.share({ text: pairCode }); else { await navigator.clipboard.writeText(pairCode); toast('Code copied.'); } }
+  catch (e) { if (e.name !== 'AbortError') toast('Could not share the code: ' + e.message); }
+});
+$('#s-pair-off').addEventListener('click', async () => {
+  const sub = await (await navigator.serviceWorker.ready).pushManager.getSubscription(); await sub?.unsubscribe();
+  preparePairing(); toast('Laptop alerts stopped. The old code no longer works.');
 });
 function saveOutlookSettings() {
   try {

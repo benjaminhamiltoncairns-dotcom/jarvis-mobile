@@ -47,6 +47,10 @@ Updates arrive by themselves: JARVIS fetches every file fresh and reloads on the
   DRAFTS and DISCARD. It is sent only when you tap SEND, type "send it", or say "send it" in live voice (JARVIS checks
   your own transcribed words, not the AI's). Your **signature** (Settings › OUTLOOK, plain text) is added to every draft:
   Microsoft never adds the Outlook signature to mail sent through Graph and can't read it.
+- **Laptop alerts**: when the laptop JARVIS is asked to "watch the room", this iPhone gets a notification if something
+  moves, even with JARVIS closed. Pair once: Settings › LAPTOP ALERTS › *Make a pairing code*, then paste it into the laptop's
+  Model Lab › JARVIS NOTICES. Needs iOS 16.4 or later and JARVIS on the home screen. The alert goes from the laptop
+  through Apple, encrypted so only this phone can read it; no server or account.
 - **Spending limits** (daily and monthly, estimates): AI answers pause at 100%; local commands keep working.
 
 ## Privacy and security

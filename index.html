@@ -14,8 +14,8 @@
   <link rel="manifest" href="manifest.webmanifest">
   <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
   <link rel="icon" type="image/png" href="icons/icon-192.png">
-  <link rel="stylesheet" href="css/app.css?v=0.9.0">
-  <script type="module" src="js/app.js?v=0.9.0"></script>
+  <link rel="stylesheet" href="css/app.css?v=0.10.0">
+  <script type="module" src="js/app.js?v=0.10.0"></script>
 </head>
 <body>
   <!-- First run: OpenAI key + PIN -->
@@ -79,6 +79,11 @@
       <h4>REMINDERS</h4>
       <div id="s-rem"></div>
       <button id="s-notify">Turn on notifications</button>
+      <h4>LAPTOP ALERTS <small>room watch</small></h4>
+      <p class="fine">Say “watch the room” to JARVIS on the laptop and this iPhone is alerted if something moves. Pair once: make a code here, send it to yourself, and paste it into the laptop's Model Lab › JARVIS NOTICES. Keep the code private: whoever has it can send notifications to this phone. A new code replaces the old one.</p>
+      <button id="s-pair">Make a pairing code</button>
+      <button id="s-pair-share" hidden>Copy or send the code</button>
+      <button id="s-pair-off">Stop laptop alerts</button>
       <h4>MEMORY <small>notes JARVIS keeps about you</small></h4>
       <label>Memory<select id="s-memmode"><option value="auto">Auto: JARVIS may note useful things</option><option value="ask">Only when I ask</option><option value="off">Off</option></select></label>
       <div id="s-notes"></div>
